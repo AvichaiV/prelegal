@@ -1,0 +1,62 @@
+[
+  {
+    "name": "AI Addendum",
+    "description": "Common Paper AI Addendum Standard Terms (Version 1.0) supplementing a primary agreement with terms covering AI services usage, restrictions, model training permissions, IP ownership of inputs and outputs, privacy, and AI disclaimers.",
+    "filename": "AI-Addendum.md"
+  },
+  {
+    "name": "Business Associate Agreement (BAA)",
+    "description": "Common Paper Business Associate Agreement Standard Terms (Version 1.0) governing the handling, safeguarding, permitted uses, breach notification, and compliance obligations for Protected Health Information (PHI) under HIPAA.",
+    "filename": "BAA.md"
+  },
+  {
+    "name": "Cloud Service Agreement (CSA)",
+    "description": "Common Paper Cloud Service Agreement Standard Terms (Version 3.0) for B2B SaaS and cloud software subscriptions, covering access rights, fees, customer data, security, warranties, indemnification, limitation of liability, and term/termination.",
+    "filename": "CSA.md"
+  },
+  {
+    "name": "Data Processing Agreement (DPA)",
+    "description": "Common Paper Data Processing Agreement Standard Terms governing the processing of personal data by a service provider on behalf of a customer in compliance with applicable data protection laws (such as GDPR and CCPA/CPRA).",
+    "filename": "DPA.md"
+  },
+  {
+    "name": "Design Partner Agreement",
+    "description": "Common Paper Design Partner Agreement Standard Terms for early-stage collaborations where a design partner evaluates a pre-release product, provides feedback, and receives defined access rights and confidentiality protections.",
+    "filename": "design-partner-agreement.md"
+  },
+  {
+    "name": "Mutual Non-Disclosure Agreement (Standard Terms)",
+    "description": "Common Paper Mutual Non-Disclosure Agreement Standard Terms (Version 1.1) allowing two parties to exchange confidential information for a defined business purpose with mutual protection, exception, term, and return/destruction obligations.",
+    "filename": "Mutual-NDA.md"
+  },
+  {
+    "name": "Mutual Non-Disclosure Agreement (Cover Page)",
+    "description": "Common Paper Mutual Non-Disclosure Agreement Cover Page (Version 1.0) providing fillable key business terms (purpose, effective date, MNDA term, confidentiality term, governing law, modifications, and signature block) that incorporate the MNDA Standard Terms.",
+    "filename": "Mutual-NDA-coverpage.md"
+  },
+  {
+    "name": "Partnership Agreement",
+    "description": "Common Paper Partnership Agreement Standard Terms (Version 1.2) governing commercial partnerships such as referral, reseller, or co-marketing relationships, including partner obligations, branding, fees/commissions, and liability.",
+    "filename": "Partnership-Agreement.md"
+  },
+  {
+    "name": "Pilot Agreement",
+    "description": "Common Paper Pilot Agreement Standard Terms (Version 1.1) for limited-time evaluation or proof-of-concept trials of a product or service prior to entering into a full commercial subscription.",
+    "filename": "Pilot-Agreement.md"
+  },
+  {
+    "name": "Professional Services Agreement (PSA)",
+    "description": "Common Paper Professional Services Agreement Standard Terms governing consulting, implementation, customization, or other professional services engagements, including statements of work, deliverables, IP rights, fees, and warranties.",
+    "filename": "psa.md"
+  },
+  {
+    "name": "Service Level Agreement (SLA)",
+    "description": "Common Paper Service Level Agreement Standard Terms (Version 2.0) defining cloud service uptime targets, support response time targets, service credit remedies, exclusions, and termination rights for chronic downtime.",
+    "filename": "sla.md"
+  },
+  {
+    "name": "Software License Agreement",
+    "description": "Common Paper Software License Agreement Standard Terms (Version 1.1) for licensing downloadable, self-hosted, or on-premises software, covering license grants, restrictions, maintenance/support, fees, IP, and liability.",
+    "filename": "Software-License-Agreement.md"
+  }
+]
