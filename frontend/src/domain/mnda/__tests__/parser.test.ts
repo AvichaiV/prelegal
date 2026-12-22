@@ -11,10 +11,8 @@ import {
 describe("parseStandardTerms", () => {
   it("parses the real templates/Mutual-NDA.md file cleanly", async () => {
     const templatePath = path.resolve(
-      process.cwd(),
-      "..",
-      "templates",
-      "Mutual-NDA.md"
+      import.meta.dirname,
+      "../../../../../templates/Mutual-NDA.md"
     );
     const raw = await readFile(templatePath, "utf-8");
     const parsed = parseStandardTerms(raw);

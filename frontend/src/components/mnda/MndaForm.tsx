@@ -57,9 +57,11 @@ function PartyFields({
   onChange: (next: PartyInfo) => void;
 }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-      <h3 className="mb-3 text-sm font-semibold text-slate-800">{title}</h3>
-      <div className="grid gap-3 sm:grid-cols-2">
+    <fieldset className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+      <legend className="px-1 text-sm font-semibold text-slate-800">
+        {title}
+      </legend>
+      <div className="mt-2 grid gap-3 sm:grid-cols-2">
         {PARTY_FIELD_CONFIGS.map((field) => {
           const inputId = `${idPrefix}-${field.key}`;
           return (
@@ -92,7 +94,7 @@ function PartyFields({
           );
         })}
       </div>
-    </div>
+    </fieldset>
   );
 }
 

@@ -26,22 +26,73 @@ interface PdfWriter {
   writeWrappedText: (text: string, options?: TextOptions) => void;
 }
 
+const LATIN_TRANSLITERATION_MAP: Record<string, string> = {
+  "\u0141": "L", // Ł
+  "\u0142": "l", // ł
+  "\u0110": "D", // Đ
+  "\u0111": "d", // đ
+  "\u0152": "OE", // Œ
+  "\u0153": "oe", // œ
+  "\u0131": "i", // ı
+  "\u0126": "H", // Ħ
+  "\u0127": "h", // ħ
+  "\u0166": "T", // Ŧ
+  "\u0167": "t", // ŧ
+  "\u014A": "N", // Ŋ
+  "\u014B": "n", // ŋ
+  "\u0138": "k", // ĸ
+};
+
+function isPdfSafeCodePoint(cp: number): boolean {
+  return cp === 10 || (cp >= 32 && cp <= 126) || (cp >= 160 && cp <= 255);
+}
+
 /**
- * Normalizes common Unicode punctuation for jsPDF's built-in WinAnsi "times" font.
- * Note: non-Latin scripts (e.g., CJK/Cyrillic) would require embedding a Unicode TTF font.
+ * Normalizes Unicode punctuation, strips control/variation chars, and folds
+ * non-Latin-1 diacritics for jsPDF's built-in WinAnsi "times" font so PDF
+ * output never corrupts bytes.
+ * Note: non-Latin scripts (e.g., CJK/Cyrillic) are replaced cleanly with "?"
+ * unless a custom Unicode TTF font is embedded.
  */
-function toPdfSafeText(input: string): string {
-  return input
+export function toPdfSafeText(input: string): string {
+  const normalized = input
+    .normalize("NFC")
+    .replace(/\r\n|\r/g, "\n")
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
-    .replace(/\u2014/g, " - ")
+    .replace(/\s*\u2014\s*/g, " - ")
     .replace(/\u2013/g, "-")
     .replace(/\u2026/g, "...")
     .replace(/\u2022/g, "-")
     .replace(/\u2122/g, "(TM)")
-    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\u20AC/g, "EUR")
+    .replace(/[\u00AD\u200B-\u200D\uFE00-\uFE0F\uFEFF]/g, "")
     .replace(/\t/g, "  ")
     .replace(/\u00A0/g, " ");
+
+  return Array.from(normalized, (ch) => {
+    const mapped = LATIN_TRANSLITERATION_MAP[ch];
+    if (mapped) return mapped;
+
+    const cp = ch.codePointAt(0) ?? 0;
+    if (isPdfSafeCodePoint(cp)) return ch;
+
+    // Drop C0/DEL/C1 control characters and standalone combining marks
+    if (cp < 32 || (cp >= 127 && cp <= 159) || /\p{Mn}/u.test(ch)) {
+      return "";
+    }
+
+    const asciiFolded = ch.normalize("NFKD").replace(/\p{Mn}/gu, "");
+    if (
+      asciiFolded.length > 0 &&
+      Array.from(asciiFolded).every((c) =>
+        isPdfSafeCodePoint(c.codePointAt(0) ?? 0)
+      )
+    ) {
+      return asciiFolded;
+    }
+    return "?";
+  }).join("");
 }
 
 function createPdfWriter(pdf: JsPDFInstance): PdfWriter {
@@ -210,8 +261,10 @@ function renderSignatureTable(writer: PdfWriter, doc: ComposedMndaDocument) {
   };
 
   // Reserve enough height for lead-in + header + 6 rows (~240pt minimum)
-  writer.ensureSpace(240);
-  writer.setY(writer.getY() + 4);
+  const brokeBeforeTable = writer.ensureSpace(240);
+  if (!brokeBeforeTable) {
+    writer.setY(writer.getY() + 4);
+  }
   writer.writeWrappedText(doc.signatureLeadIn, {
     fontSize: 10,
     fontStyle: "italic",
@@ -283,13 +336,16 @@ function renderFooters(pdf: JsPDFInstance, doc: ComposedMndaDocument) {
 
     // Clickable CC BY 4.0 and Common Paper standard URIs (CC BY 4.0 Sec. 3(a)(1)(C))
     pdf.setTextColor(3, 105, 161);
-    const standardLabel = `Standard: ${standardUrl}`;
-    const licenseLabel = `License: ${licenseUrl}`;
+    const standardLabel = toPdfSafeText(`Standard: ${standardUrl}`);
+    const licenseLabel = toPdfSafeText(`License: ${licenseUrl}`);
+    const combinedWidth =
+      pdf.getTextWidth(standardLabel) + 14 + pdf.getTextWidth(licenseLabel);
+    if (combinedWidth > CONTENT_WIDTH) {
+      pdf.setFontSize(7);
+    }
     pdf.textWithLink(standardLabel, MARGIN_X, line2Y, { url: standardUrl });
     const gapX = MARGIN_X + pdf.getTextWidth(standardLabel) + 14;
-    if (gapX + pdf.getTextWidth(licenseLabel) <= PAGE_WIDTH - MARGIN_X) {
-      pdf.textWithLink(licenseLabel, gapX, line2Y, { url: licenseUrl });
-    }
+    pdf.textWithLink(licenseLabel, gapX, line2Y, { url: licenseUrl });
   }
 }
 
