@@ -1,0 +1,327 @@
+import type { jsPDF as JsPDFInstance } from "jspdf";
+import { segmentsToPlainText } from "@/domain/mnda/parser";
+import type { ComposedMndaDocument } from "@/domain/mnda/types";
+
+const PAGE_WIDTH = 612; // US Letter in pt
+const PAGE_HEIGHT = 792;
+const MARGIN_X = 54;
+const MARGIN_TOP = 54;
+const MARGIN_BOTTOM = 68;
+const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_X * 2;
+
+interface TextOptions {
+  fontSize?: number;
+  fontStyle?: "normal" | "bold" | "italic";
+  lineHeight?: number;
+  color?: [number, number, number];
+  gapAfter?: number;
+}
+
+interface PdfWriter {
+  pdf: JsPDFInstance;
+  getY: () => number;
+  setY: (nextY: number) => void;
+  ensureSpace: (neededHeight: number) => boolean;
+  drawDivider: () => void;
+  writeWrappedText: (text: string, options?: TextOptions) => void;
+}
+
+/**
+ * Normalizes common Unicode punctuation for jsPDF's built-in WinAnsi "times" font.
+ * Note: non-Latin scripts (e.g., CJK/Cyrillic) would require embedding a Unicode TTF font.
+ */
+function toPdfSafeText(input: string): string {
+  return input
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2014/g, " - ")
+    .replace(/\u2013/g, "-")
+    .replace(/\u2026/g, "...")
+    .replace(/\u2022/g, "-")
+    .replace(/\u2122/g, "(TM)")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\t/g, "  ")
+    .replace(/\u00A0/g, " ");
+}
+
+function createPdfWriter(pdf: JsPDFInstance): PdfWriter {
+  let y = MARGIN_TOP;
+
+  const ensureSpace = (neededHeight: number): boolean => {
+    if (y + neededHeight > PAGE_HEIGHT - MARGIN_BOTTOM) {
+      pdf.addPage();
+      y = MARGIN_TOP;
+      return true;
+    }
+    return false;
+  };
+
+  const drawDivider = () => {
+    pdf.setDrawColor(212, 212, 216);
+    pdf.setLineWidth(0.75);
+    pdf.line(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y);
+    y += 14;
+  };
+
+  const writeWrappedText = (text: string, options: TextOptions = {}) => {
+    const fontSize = options.fontSize ?? 10.5;
+    const fontStyle = options.fontStyle ?? "normal";
+    const lineHeight = options.lineHeight ?? fontSize * 1.4;
+    const [r, g, b] = options.color ?? [24, 24, 27];
+    const gapAfter = options.gapAfter ?? 8;
+
+    pdf.setFont("times", fontStyle);
+    pdf.setFontSize(fontSize);
+    pdf.setTextColor(r, g, b);
+
+    const lines = pdf.splitTextToSize(
+      toPdfSafeText(text),
+      CONTENT_WIDTH
+    ) as string[];
+
+    for (const line of lines) {
+      ensureSpace(lineHeight);
+      pdf.text(line, MARGIN_X, y);
+      y += lineHeight;
+    }
+
+    y += gapAfter;
+  };
+
+  return {
+    pdf,
+    getY: () => y,
+    setY: (nextY: number) => {
+      y = nextY;
+    },
+    ensureSpace,
+    drawDivider,
+    writeWrappedText,
+  };
+}
+
+function renderCoverPage(writer: PdfWriter, doc: ComposedMndaDocument) {
+  writer.writeWrappedText(doc.title, {
+    fontSize: 18,
+    fontStyle: "bold",
+    lineHeight: 24,
+    gapAfter: 6,
+  });
+
+  writer.drawDivider();
+
+  writer.writeWrappedText(doc.introHeading, {
+    fontSize: 9.5,
+    fontStyle: "bold",
+    lineHeight: 13,
+    color: [82, 82, 91],
+    gapAfter: 4,
+  });
+
+  writer.writeWrappedText(doc.introText, {
+    fontSize: 10,
+    lineHeight: 14,
+    color: [39, 39, 42],
+    gapAfter: 12,
+  });
+
+  for (const section of doc.coverPageSections) {
+    writer.ensureSpace(36);
+    writer.writeWrappedText(section.heading, {
+      fontSize: 11,
+      fontStyle: "bold",
+      lineHeight: 15,
+      color: [24, 24, 27],
+      gapAfter: 2,
+    });
+
+    for (const line of section.lines) {
+      writer.writeWrappedText(line.text, {
+        fontSize: 10.5,
+        lineHeight: 14.5,
+        color: line.isPlaceholder ? [113, 113, 122] : [24, 24, 27],
+        gapAfter: 4,
+      });
+    }
+    writer.setY(writer.getY() + 4);
+  }
+}
+
+function renderSignatureTable(writer: PdfWriter, doc: ComposedMndaDocument) {
+  const { pdf } = writer;
+  const col1Width = 114;
+  const partyColWidth = (CONTENT_WIDTH - col1Width) / 2;
+  const padX = 6;
+  const padY = 6;
+  const lineH = 12;
+
+  const drawTableRow = (
+    cells: [string, string, string],
+    isHeader: boolean,
+    minHeight: number
+  ) => {
+    const columns = [
+      { text: cells[0], width: col1Width, bold: true },
+      { text: cells[1], width: partyColWidth, bold: isHeader },
+      { text: cells[2], width: partyColWidth, bold: isHeader },
+    ];
+
+    pdf.setFontSize(9.5);
+    const wrapped = columns.map((col) => {
+      pdf.setFont("times", col.bold ? "bold" : "normal");
+      return {
+        ...col,
+        lines: pdf.splitTextToSize(
+          toPdfSafeText(col.text),
+          col.width - padX * 2
+        ) as string[],
+      };
+    });
+
+    const maxLines = Math.max(1, ...wrapped.map((col) => col.lines.length));
+    const rowHeight = Math.max(minHeight, maxLines * lineH + padY * 2);
+
+    const brokePage = writer.ensureSpace(rowHeight);
+    if (brokePage && !isHeader) {
+      drawTableRow(["", "PARTY 1", "PARTY 2"], true, 22);
+    }
+
+    const rowY = writer.getY();
+    if (isHeader) {
+      pdf.setFillColor(244, 244, 245);
+      pdf.rect(MARGIN_X, rowY, CONTENT_WIDTH, rowHeight, "F");
+    }
+
+    pdf.setDrawColor(161, 161, 170);
+    pdf.setLineWidth(0.5);
+    pdf.setTextColor(24, 24, 27);
+
+    let x = MARGIN_X;
+    for (const col of wrapped) {
+      pdf.rect(x, rowY, col.width, rowHeight);
+      pdf.setFont("times", col.bold ? "bold" : "normal");
+      col.lines.forEach((line, i) => {
+        pdf.text(line, x + padX, rowY + padY + 9 + i * lineH);
+      });
+      x += col.width;
+    }
+
+    writer.setY(rowY + rowHeight);
+  };
+
+  // Reserve enough height for lead-in + header + 6 rows (~240pt minimum)
+  writer.ensureSpace(240);
+  writer.setY(writer.getY() + 4);
+  writer.writeWrappedText(doc.signatureLeadIn, {
+    fontSize: 10,
+    fontStyle: "italic",
+    lineHeight: 14,
+    color: [39, 39, 42],
+    gapAfter: 10,
+  });
+
+  drawTableRow(["", "PARTY 1", "PARTY 2"], true, 22);
+  for (const row of doc.signatureRows) {
+    const minHeight = row.label === "Signature" ? 34 : 24;
+    drawTableRow([row.label, row.party1, row.party2], false, minHeight);
+  }
+}
+
+function renderStandardTerms(writer: PdfWriter, doc: ComposedMndaDocument) {
+  writer.pdf.addPage();
+  writer.setY(MARGIN_TOP);
+
+  writer.writeWrappedText(doc.standardTerms.title, {
+    fontSize: 16,
+    fontStyle: "bold",
+    lineHeight: 22,
+    gapAfter: 6,
+  });
+
+  writer.drawDivider();
+
+  for (const clause of doc.standardTerms.clauses) {
+    const bodyText = segmentsToPlainText(clause.segments);
+    const fullParagraph = `${clause.number}. ${clause.heading}. ${bodyText}`;
+    writer.writeWrappedText(fullParagraph, {
+      fontSize: 10,
+      lineHeight: 14.2,
+      color: [24, 24, 27],
+      gapAfter: 8,
+    });
+  }
+}
+
+function renderFooters(pdf: JsPDFInstance, doc: ComposedMndaDocument) {
+  const totalPages = pdf.getNumberOfPages();
+  const { standardVersion, standardUrl, licenseName, licenseUrl } =
+    doc.attribution;
+
+  for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+    pdf.setPage(pageNum);
+    pdf.setFont("times", "normal");
+    pdf.setFontSize(8);
+    pdf.setTextColor(113, 113, 122);
+
+    const line1Y = PAGE_HEIGHT - 36;
+    const line2Y = PAGE_HEIGHT - 24;
+
+    const pageLabel = `Page ${pageNum} of ${totalPages}`;
+    const pageLabelWidth = pdf.getTextWidth(pageLabel);
+    const maxAttrWidth = CONTENT_WIDTH - pageLabelWidth - 12;
+
+    const attrPrefix = toPdfSafeText(
+      `Common Paper Mutual NDA Version ${standardVersion} — free to use under ${licenseName}.`
+    );
+    const truncatedPrefix =
+      pdf.getTextWidth(attrPrefix) > maxAttrWidth
+        ? (pdf.splitTextToSize(attrPrefix, maxAttrWidth) as string[])[0]
+        : attrPrefix;
+
+    pdf.text(truncatedPrefix, MARGIN_X, line1Y);
+    pdf.text(pageLabel, PAGE_WIDTH - MARGIN_X - pageLabelWidth, line1Y);
+
+    // Clickable CC BY 4.0 and Common Paper standard URIs (CC BY 4.0 Sec. 3(a)(1)(C))
+    pdf.setTextColor(3, 105, 161);
+    const standardLabel = `Standard: ${standardUrl}`;
+    const licenseLabel = `License: ${licenseUrl}`;
+    pdf.textWithLink(standardLabel, MARGIN_X, line2Y, { url: standardUrl });
+    const gapX = MARGIN_X + pdf.getTextWidth(standardLabel) + 14;
+    if (gapX + pdf.getTextWidth(licenseLabel) <= PAGE_WIDTH - MARGIN_X) {
+      pdf.textWithLink(licenseLabel, gapX, line2Y, { url: licenseUrl });
+    }
+  }
+}
+
+async function buildJsPdfDocument(doc: ComposedMndaDocument) {
+  const { jsPDF } = await import("jspdf");
+  const pdf = new jsPDF({
+    orientation: "portrait",
+    unit: "pt",
+    format: "letter",
+  });
+
+  const writer = createPdfWriter(pdf);
+  renderCoverPage(writer, doc);
+  renderSignatureTable(writer, doc);
+  renderStandardTerms(writer, doc);
+  renderFooters(pdf, doc);
+
+  return pdf;
+}
+
+export async function generateMndaPdfBytes(
+  doc: ComposedMndaDocument
+): Promise<Uint8Array> {
+  const pdf = await buildJsPdfDocument(doc);
+  const buffer = pdf.output("arraybuffer");
+  return new Uint8Array(buffer);
+}
+
+export async function downloadMndaPdf(
+  doc: ComposedMndaDocument,
+  filenameBase: string
+): Promise<void> {
+  const pdf = await buildJsPdfDocument(doc);
+  pdf.save(`${filenameBase}.pdf`);
+}
