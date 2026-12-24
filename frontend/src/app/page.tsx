@@ -1,5 +1,5 @@
-import { DocumentWorkspace } from "@/components/documents/DocumentWorkspace";
+import { AuthGate } from "@/components/auth/AuthGate";
 
 export default function HomePage() {
-  return <DocumentWorkspace />;
+  return <AuthGate />;
 }

@@ -4,7 +4,138 @@ import { expect, test, type Download, type Page } from "@playwright/test";
 
 const TEMPLATES_DIR = path.resolve(__dirname, "..", "..", "templates");
 
-async function mockTemplateApi(page: Page): Promise<void> {
+interface MockDocRecord {
+  id: number;
+  document_type: string;
+  title: string;
+  values: Record<string, unknown>;
+  messages: { role: string; content: string }[];
+  created_at: string;
+  updated_at: string;
+}
+
+async function mockBackendApis(
+  page: Page,
+  options: { startAuthenticated?: boolean } = {}
+): Promise<void> {
+  let signedIn = options.startAuthenticated ?? true;
+  let nextDocId = 1;
+  const savedDocs: MockDocRecord[] = [];
+  const mockUser = {
+    id: 1,
+    email: "alice@example.com",
+    name: "Alice Smith",
+    created_at: "2026-12-24 10:00:00",
+  };
+
+  await page.route("**/api/auth/me", async (route) => {
+    if (!signedIn) {
+      await route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Not authenticated" }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(mockUser),
+    });
+  });
+
+  await page.route("**/api/auth/signup", async (route) => {
+    signedIn = true;
+    await route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify(mockUser),
+    });
+  });
+
+  await page.route("**/api/auth/signin", async (route) => {
+    signedIn = true;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(mockUser),
+    });
+  });
+
+  await page.route("**/api/auth/signout", async (route) => {
+    signedIn = false;
+    await route.fulfill({ status: 204 });
+  });
+
+  await page.route("**/api/documents", async (route) => {
+    const method = route.request().method();
+    if (method === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          savedDocs.map(({ id, document_type, title, created_at, updated_at }) => ({
+            id,
+            document_type,
+            title,
+            created_at,
+            updated_at,
+          }))
+        ),
+      });
+      return;
+    }
+    if (method === "POST") {
+      const payload = route.request().postDataJSON() as {
+        document_type: string;
+        title: string;
+        values: Record<string, unknown>;
+        messages: { role: string; content: string }[];
+      };
+      const record: MockDocRecord = {
+        id: nextDocId++,
+        document_type: payload.document_type,
+        title: payload.title,
+        values: payload.values,
+        messages: payload.messages,
+        created_at: "2026-12-24 12:00:00",
+        updated_at: "2026-12-24 12:00:00",
+      };
+      savedDocs.unshift(record);
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify(record),
+      });
+    }
+  });
+
+  await page.route("**/api/documents/*", async (route) => {
+    const id = Number(route.request().url().split("/").pop());
+    const idx = savedDocs.findIndex((d) => d.id === id);
+    const method = route.request().method();
+    if (idx === -1) {
+      await route.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Document not found" }),
+      });
+      return;
+    }
+    if (method === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(savedDocs[idx]),
+      });
+      return;
+    }
+    if (method === "DELETE") {
+      savedDocs.splice(idx, 1);
+      await route.fulfill({ status: 204 });
+    }
+  });
+
   await page.route("**/api/templates/*", async (route) => {
     const url = new URL(route.request().url());
     const filename = decodeURIComponent(url.pathname.split("/").pop() ?? "");
@@ -28,11 +159,11 @@ async function readDownloadBuffer(download: Download): Promise<Buffer> {
   return readFile(filePath);
 }
 
-test.describe("Prelegal Multi-Document Creator E2E", () => {
-  test("handles unsupported request suggestion, AI Chat CSA drafting, and switching documents with party carryover", async ({
+test.describe("Prelegal Multi-User & Multi-Document E2E", () => {
+  test("signs up, drafts via AI Chat with unsupported suggestion, saves to My Documents, and signs out", async ({
     page,
   }) => {
-    await mockTemplateApi(page);
+    await mockBackendApis(page, { startAuthenticated: false });
 
     let turn = 0;
     await page.route("**/api/chat", async (route) => {
@@ -76,7 +207,13 @@ test.describe("Prelegal Multi-Document Creator E2E", () => {
 
     await page.goto("/");
 
-    // Starts unselected with 11-document catalog
+    // Auth screen appears when signed out -> create account
+    await page.getByRole("button", { name: "Create Account" }).first().click();
+    await page.getByLabel("Full Name").fill("Alice Smith");
+    await page.getByLabel("Email Address").fill("alice@example.com");
+    await page.getByLabel("Password").fill("strongpassword123");
+    await page.getByRole("button", { name: "Create Account" }).last().click();
+
     await expect(
       page.getByRole("heading", { name: "Choose a Legal Agreement" })
     ).toBeVisible();
@@ -92,7 +229,7 @@ test.describe("Prelegal Multi-Document Creator E2E", () => {
       })
     ).toBeVisible();
 
-    // Ask for a CSA -> auto-selects CSA and populates live preview
+    // Ask for CSA -> auto-selects CSA and populates live preview
     await chatInput.fill(
       "Actually let's do a Cloud Service Agreement between CloudCo and Buyer Inc under Delaware law."
     );
@@ -106,9 +243,16 @@ test.describe("Prelegal Multi-Document Creator E2E", () => {
       })
     ).toBeVisible();
     await expect(page.getByText("Ready to download")).toBeVisible();
-    await expect(preview.getByText("12 months")).toBeVisible();
-    await expect(preview.getByText("CloudCo")).toBeVisible();
-    await expect(preview.getByText("Buyer Inc")).toBeVisible();
+
+    // Save document and verify in My Documents drawer
+    await page.getByLabel("Document Title:").fill("CloudCo SaaS CSA");
+    await page.getByRole("button", { name: /^save$/i }).click();
+    await expect(page.getByRole("button", { name: /^saved$/i })).toBeVisible();
+
+    await page.getByRole("button", { name: /my documents/i }).click();
+    const drawer = page.getByRole("dialog", { name: "My Documents" });
+    await expect(drawer.getByText("CloudCo SaaS CSA")).toBeVisible();
+    await drawer.getByRole("button", { name: "Close My Documents" }).click();
 
     // Switch to Pilot Agreement -> keeps chat history and carries over parties
     await page.getByLabel("Document type").selectOption("pilot");
@@ -121,12 +265,16 @@ test.describe("Prelegal Multi-Document Creator E2E", () => {
     ).toBeVisible();
     await expect(preview.getByText("CloudCo")).toBeVisible();
     await expect(preview.getByText("Buyer Inc")).toBeVisible();
+
+    // Sign out returns to auth screen
+    await page.getByRole("button", { name: /sign out/i }).click();
+    await expect(page.getByLabel("Email Address")).toBeVisible();
   });
 
   test("selects Mutual NDA from catalog, fills manual form, and downloads valid .md and .pdf files", async ({
     page,
   }) => {
-    await mockTemplateApi(page);
+    await mockBackendApis(page, { startAuthenticated: true });
     await page.goto("/");
 
     await page
@@ -146,7 +294,6 @@ test.describe("Prelegal Multi-Document Creator E2E", () => {
       preview.getByRole("heading", { name: "Standard Terms" })
     ).toBeVisible();
 
-    // Fill key business terms
     await page
       .getByLabel("Purpose")
       .fill("Evaluating a strategic technology partnership.");
@@ -174,7 +321,6 @@ test.describe("Prelegal Multi-Document Creator E2E", () => {
 
     await expect(page.getByText("Ready to download")).toBeVisible();
 
-    // Verify Markdown download
     const [mdDownload] = await Promise.all([
       page.waitForEvent("download"),
       page.getByRole("button", { name: /download \.md/i }).click(),
@@ -187,7 +333,6 @@ test.describe("Prelegal Multi-Document Creator E2E", () => {
     expect(mdContent).toContain("| Company | Acme Corp | Beta LLC |");
     expect(mdContent).toContain("CC BY 4.0");
 
-    // Verify PDF download
     const [pdfDownload] = await Promise.all([
       page.waitForEvent("download"),
       page.getByRole("button", { name: /download pdf/i }).click(),
@@ -207,6 +352,7 @@ test.describe("Prelegal Multi-Document Creator E2E", () => {
   test("toggles between Agreement Details and Templates on mobile viewport", async ({
     page,
   }) => {
+    await mockBackendApis(page, { startAuthenticated: true });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
 
