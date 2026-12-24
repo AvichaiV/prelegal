@@ -1,8 +1,13 @@
 """Pydantic request and response schemas."""
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints
+
+from app.document_registry import DocumentTypeId
+
+FieldKey = Annotated[str, StringConstraints(max_length=64)]
+FieldValue = Annotated[str, StringConstraints(max_length=4000)]
 
 
 class HealthResponse(BaseModel):
@@ -71,11 +76,12 @@ class TermPayload(BaseModel):
     years: int | None = None
 
 
-class MndaValuesPayload(BaseModel):
-    """Typed, bounded snapshot of current Mutual NDA form values."""
+class DocumentValuesPayload(BaseModel):
+    """Typed, bounded snapshot of current values for Mutual NDA or generic documents."""
 
     model_config = ConfigDict(extra="ignore")
 
+    fields: dict[FieldKey, FieldValue] = Field(default_factory=dict, max_length=32)
     purpose: str = Field(default="", max_length=2000)
     effectiveDate: str = Field(default="", max_length=32)
     mndaTerm: TermPayload | None = None
@@ -95,14 +101,17 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    """Stateless Mutual NDA chat request payload."""
+    """Stateless legal drafting chat request payload."""
 
     messages: list[ChatMessage] = Field(min_length=1, max_length=50)
-    current_values: MndaValuesPayload = Field(default_factory=MndaValuesPayload)
+    document_type: DocumentTypeId | None = None
+    current_values: DocumentValuesPayload = Field(default_factory=DocumentValuesPayload)
 
 
 class ChatResponse(BaseModel):
-    """Assistant reply and normalized partial field updates."""
+    """Assistant reply, resolved document selection, and normalized field updates."""
 
     assistant_message: str
+    document_type: DocumentTypeId | None = None
+    suggested_document_type: DocumentTypeId | None = None
     updates: dict[str, Any] = Field(default_factory=dict)

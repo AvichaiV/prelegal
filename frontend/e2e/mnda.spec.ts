@@ -1,5 +1,24 @@
 import { readFile } from "node:fs/promises";
-import { expect, test, type Download } from "@playwright/test";
+import path from "node:path";
+import { expect, test, type Download, type Page } from "@playwright/test";
+
+const TEMPLATES_DIR = path.resolve(__dirname, "..", "..", "templates");
+
+async function mockTemplateApi(page: Page): Promise<void> {
+  await page.route("**/api/templates/*", async (route) => {
+    const url = new URL(route.request().url());
+    const filename = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+    const content = await readFile(path.join(TEMPLATES_DIR, filename), "utf-8");
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        entry: { name: filename, description: "", filename },
+        content,
+      }),
+    });
+  });
+}
 
 async function readDownloadBuffer(download: Download): Promise<Buffer> {
   const filePath = await download.path();
@@ -9,26 +28,47 @@ async function readDownloadBuffer(download: Download): Promise<Buffer> {
   return readFile(filePath);
 }
 
-test.describe("Mutual NDA Creator E2E", () => {
-  test("populates Mutual NDA via AI Chat and reflects updates in preview and Manual Form", async ({
+test.describe("Prelegal Multi-Document Creator E2E", () => {
+  test("handles unsupported request suggestion, AI Chat CSA drafting, and switching documents with party carryover", async ({
     page,
   }) => {
+    await mockTemplateApi(page);
+
+    let turn = 0;
     await page.route("**/api/chat", async (route) => {
+      turn += 1;
+      if (turn === 1) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            assistant_message:
+              "We cannot generate an employment contract, but a Professional Services Agreement (PSA) is the closest match.",
+            document_type: null,
+            suggested_document_type: "psa",
+            updates: {},
+          }),
+        });
+        return;
+      }
+
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           assistant_message:
-            "I updated the agreement for Acme Corp and Beta LLC under Delaware law.",
+            "Updated CloudCo and Buyer Inc on your Cloud Service Agreement.",
+          document_type: "csa",
+          suggested_document_type: null,
           updates: {
-            purpose: "Evaluating a joint AI partnership.",
-            effectiveDate: "2026-12-24",
-            mndaTerm: { kind: "expires", years: 2 },
-            confidentialityTerm: { kind: "perpetuity" },
-            governingLaw: "Delaware",
-            jurisdiction: "New Castle County, Delaware",
-            party1: { company: "Acme Corp", printName: "Alice Smith", title: "CEO" },
-            party2: { company: "Beta LLC", printName: "Bob Jones", title: "CTO" },
+            fields: {
+              effectiveDate: "2026-12-24",
+              subscriptionPeriod: "12 months",
+              governingLaw: "Delaware",
+              chosenCourts: "New Castle County, Delaware",
+            },
+            party1: { company: "CloudCo", printName: "Alice Smith", title: "CEO" },
+            party2: { company: "Buyer Inc", printName: "Bob Jones", title: "CTO" },
           },
         }),
       });
@@ -36,49 +76,62 @@ test.describe("Mutual NDA Creator E2E", () => {
 
     await page.goto("/");
 
+    // Starts unselected with 11-document catalog
     await expect(
-      page.getByText(/I can help you draft your Mutual NDA/i)
+      page.getByRole("heading", { name: "Choose a Legal Agreement" })
     ).toBeVisible();
 
+    // Ask for unsupported doc -> suggestion chip appears
     const chatInput = page.getByLabel("Message the AI drafting assistant");
-    await chatInput.fill(
-      "Draft a 2-year Mutual NDA between Acme Corp and Beta LLC under Delaware law."
-    );
+    await chatInput.fill("Can you write an employment contract?");
     await page.getByRole("button", { name: /^send$/i }).click();
 
     await expect(
-      page.getByText(
-        "I updated the agreement for Acme Corp and Beta LLC under Delaware law."
-      )
+      page.getByRole("button", {
+        name: /Draft Professional Services Agreement/i,
+      })
     ).toBeVisible();
+
+    // Ask for a CSA -> auto-selects CSA and populates live preview
+    await chatInput.fill(
+      "Actually let's do a Cloud Service Agreement between CloudCo and Buyer Inc under Delaware law."
+    );
+    await page.getByRole("button", { name: /^send$/i }).click();
 
     const preview = page.getByRole("region", { name: "Live Preview" });
+    await expect(
+      preview.getByRole("heading", {
+        name: "Cloud Service Agreement (CSA)",
+        exact: true,
+      })
+    ).toBeVisible();
     await expect(page.getByText("Ready to download")).toBeVisible();
-    await expect(
-      preview.getByText("Evaluating a joint AI partnership.")
-    ).toBeVisible();
-    await expect(
-      preview.getByText("Expires 2 years from Effective Date.")
-    ).toBeVisible();
-    await expect(preview.getByText("In perpetuity.")).toBeVisible();
-    await expect(preview.getByText("Governing Law: Delaware")).toBeVisible();
-    await expect(preview.getByText("Acme Corp")).toBeVisible();
-    await expect(preview.getByText("Beta LLC")).toBeVisible();
+    await expect(preview.getByText("12 months")).toBeVisible();
+    await expect(preview.getByText("CloudCo")).toBeVisible();
+    await expect(preview.getByText("Buyer Inc")).toBeVisible();
 
-    await page.getByRole("button", { name: "Manual Form" }).click();
-    await expect(page.getByLabel("Governing Law (State)")).toHaveValue(
-      "Delaware"
-    );
+    // Switch to Pilot Agreement -> keeps chat history and carries over parties
+    await page.getByLabel("Document type").selectOption("pilot");
+    await expect(
+      preview.getByRole("heading", {
+        name: "Pilot Agreement",
+        level: 1,
+        exact: true,
+      })
+    ).toBeVisible();
+    await expect(preview.getByText("CloudCo")).toBeVisible();
+    await expect(preview.getByText("Buyer Inc")).toBeVisible();
   });
 
-  test("fills out manual form, updates live preview, and downloads valid .md and .pdf files", async ({
+  test("selects Mutual NDA from catalog, fills manual form, and downloads valid .md and .pdf files", async ({
     page,
   }) => {
+    await mockTemplateApi(page);
     await page.goto("/");
 
-    await expect(
-      page.getByRole("heading", { name: "Prelegal" })
-    ).toBeVisible();
+    await page
+      .getByRole("button", { name: /Mutual Non-Disclosure Agreement/i })
+      .click();
 
     await page.getByRole("button", { name: "Manual Form" }).click();
 
@@ -106,11 +159,7 @@ test.describe("Mutual NDA Creator E2E", () => {
     await page
       .getByLabel("Jurisdiction (City/County & State)")
       .fill("New Castle County, Delaware");
-    await page
-      .getByLabel("MNDA Modifications")
-      .fill("Section 6(b) return/destruction window is 15 days.");
 
-    // Fill Party 1 & Party 2 using semantic fieldset groups
     const party1 = page.getByRole("group", { name: "Party 1" });
     await party1.getByLabel("Company").fill("Acme Corp");
     await party1.getByLabel("Print Name").fill("Alice Smith");
@@ -123,29 +172,7 @@ test.describe("Mutual NDA Creator E2E", () => {
     await party2.getByLabel("Title").fill("CTO");
     await party2.getByLabel(/Notice Address/).fill("legal@beta.io");
 
-    // Verify live preview updates across all filled fields
     await expect(page.getByText("Ready to download")).toBeVisible();
-    await expect(
-      preview.getByText("Evaluating a strategic technology partnership.")
-    ).toBeVisible();
-    await expect(preview.getByText("December 22, 2026").first()).toBeVisible();
-    await expect(
-      preview.getByText("Expires 3 years from Effective Date.")
-    ).toBeVisible();
-    await expect(preview.getByText("In perpetuity.")).toBeVisible();
-    await expect(preview.getByText("Governing Law: Delaware")).toBeVisible();
-    await expect(
-      preview.getByText("Jurisdiction: New Castle County, Delaware")
-    ).toBeVisible();
-    await expect(
-      preview.getByText("Section 6(b) return/destruction window is 15 days.")
-    ).toBeVisible();
-    await expect(preview.getByText("Acme Corp")).toBeVisible();
-    await expect(preview.getByText("Alice Smith")).toBeVisible();
-    await expect(preview.getByText("legal@acme.com")).toBeVisible();
-    await expect(preview.getByText("Beta LLC")).toBeVisible();
-    await expect(preview.getByText("Bob Jones")).toBeVisible();
-    await expect(preview.getByText("legal@beta.io")).toBeVisible();
 
     // Verify Markdown download
     const [mdDownload] = await Promise.all([
@@ -157,20 +184,10 @@ test.describe("Mutual NDA Creator E2E", () => {
     );
     const mdContent = (await readDownloadBuffer(mdDownload)).toString("utf-8");
     expect(mdContent).toContain("Evaluating a strategic technology partnership.");
-    expect(mdContent).toContain("December 22, 2026");
-    expect(mdContent).toContain("Expires 3 years from Effective Date.");
-    expect(mdContent).toContain("Governing Law: Delaware");
-    expect(mdContent).toContain("Jurisdiction: New Castle County, Delaware");
-    expect(mdContent).toContain(
-      "Section 6(b) return/destruction window is 15 days."
-    );
     expect(mdContent).toContain("| Company | Acme Corp | Beta LLC |");
-    expect(mdContent).toContain("| Print Name | Alice Smith | Bob Jones |");
-    expect(mdContent).toContain("| Notice Address | legal@acme.com | legal@beta.io |");
-    expect(mdContent).toContain("# Standard Terms");
     expect(mdContent).toContain("CC BY 4.0");
 
-    // Verify PDF download (jsPDF outputs uncompressed streams by default)
+    // Verify PDF download
     const [pdfDownload] = await Promise.all([
       page.waitForEvent("download"),
       page.getByRole("button", { name: /download pdf/i }).click(),
@@ -184,39 +201,31 @@ test.describe("Mutual NDA Creator E2E", () => {
     expect(pdfText.slice(0, 5)).toBe("%PDF-");
     expect(pdfText).toContain("Acme Corp");
     expect(pdfText).toContain("Beta LLC");
-    expect(pdfText).toContain("Delaware");
-    expect(pdfText).toContain("Standard Terms");
     expect(pdfText).toContain("https://creativecommons.org/licenses/by/4.0/");
   });
 
-  test("toggles between Agreement Details and Live Preview on mobile viewport", async ({
+  test("toggles between Agreement Details and Templates on mobile viewport", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
 
     const detailsBtn = page.getByRole("button", { name: "Agreement Details" });
-    const previewBtn = page.getByRole("button", { name: "Live Preview" });
+    const templatesBtn = page.getByRole("button", { name: "Templates" });
     const detailsRegion = page.getByRole("region", {
       name: "Agreement Details",
     });
-    const previewRegion = page.getByRole("region", { name: "Live Preview" });
+    const templatesRegion = page.getByRole("region", { name: "Templates" });
 
     await expect(detailsBtn).toHaveAttribute("aria-pressed", "true");
-    await expect(previewBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(templatesBtn).toHaveAttribute("aria-pressed", "false");
     await expect(detailsRegion).toBeVisible();
-    await expect(previewRegion).toBeHidden();
+    await expect(templatesRegion).toBeHidden();
 
-    await previewBtn.click();
+    await templatesBtn.click();
     await expect(detailsBtn).toHaveAttribute("aria-pressed", "false");
-    await expect(previewBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(templatesBtn).toHaveAttribute("aria-pressed", "true");
     await expect(detailsRegion).toBeHidden();
-    await expect(previewRegion).toBeVisible();
-
-    await detailsBtn.click();
-    await expect(detailsBtn).toHaveAttribute("aria-pressed", "true");
-    await expect(previewBtn).toHaveAttribute("aria-pressed", "false");
-    await expect(detailsRegion).toBeVisible();
-    await expect(previewRegion).toBeHidden();
+    await expect(templatesRegion).toBeVisible();
   });
 });

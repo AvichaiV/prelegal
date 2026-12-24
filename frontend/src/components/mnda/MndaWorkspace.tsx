@@ -3,7 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquare, SlidersHorizontal } from "lucide-react";
 import { composeMndaDocument } from "@/domain/mnda/composer";
-import { applyMndaUpdates, describeMndaUpdates } from "@/domain/mnda/merge";
+import {
+  applyMndaUpdates,
+  describeMndaUpdates,
+  type MndaFieldUpdates,
+} from "@/domain/mnda/merge";
 import {
   createDefaultMndaValues,
   validateMndaValues,
@@ -122,13 +126,15 @@ export function MndaWorkspace({ standardTerms }: MndaWorkspaceProps) {
     try {
       const reply = await sendChatMessage(
         nextHistory,
+        "mutual-nda",
         values,
         controller.signal
       );
-      const updatedLabels = describeMndaUpdates(reply.updates);
+      const mndaUpdates = reply.updates as MndaFieldUpdates;
+      const updatedLabels = describeMndaUpdates(mndaUpdates);
 
       hasEditedRef.current = true;
-      setValues((prev) => applyMndaUpdates(prev, reply.updates));
+      setValues((prev) => applyMndaUpdates(prev, mndaUpdates));
       setMessages((prev) => [
         ...prev,
         {

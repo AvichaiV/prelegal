@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Prelegal — Mutual NDA Creator",
+  title: "Prelegal — AI Legal Document Creator",
   description:
-    "Draft, preview, and download a Mutual Non-Disclosure Agreement based on Common Paper Standard Terms.",
+    "Draft, preview, and download Common Paper legal agreements via AI chat or manual editing.",
 };
 
 export default function RootLayout({
