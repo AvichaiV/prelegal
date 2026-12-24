@@ -8,6 +8,8 @@ dependencies = [
     "uvicorn[standard]>=0.34",
     "pydantic[email]>=2.10",
     "pwdlib[argon2]>=0.2",
+    "litellm>=1.115.0",
+    "python-dotenv>=1.2.4",
 ]
 
 [dependency-groups]

@@ -25,19 +25,19 @@ export function ExportToolbar({
     <header className="sticky top-0 z-20 border-b border-slate-200 bg-white print:hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-white">
-            <Scale className="h-4 w-4" aria-hidden="true" />
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-navy text-white">
+            <Scale className="h-4 w-4 text-brand-yellow" aria-hidden="true" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-base font-semibold tracking-tight text-slate-900">
+              <h1 className="text-base font-semibold tracking-tight text-brand-navy">
                 Prelegal
               </h1>
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+              <span className="rounded-full bg-brand-blue/12 px-2 py-0.5 text-xs font-medium text-brand-blue">
                 Mutual NDA
               </span>
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-brand-gray">
               Common Paper Standard Terms (CC BY 4.0)
             </p>
           </div>
@@ -45,7 +45,7 @@ export function ExportToolbar({
 
         <div className="flex flex-wrap items-center gap-2">
           {missingCount > 0 ? (
-            <span className="hidden rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 ring-1 ring-amber-200/80 sm:inline-flex">
+            <span className="hidden rounded-full bg-brand-yellow/15 px-2.5 py-1 text-xs font-medium text-brand-navy ring-1 ring-brand-yellow/40 sm:inline-flex">
               {missingCount} key {missingCount === 1 ? "field" : "fields"} blank
             </span>
           ) : (
@@ -77,7 +77,7 @@ export function ExportToolbar({
             type="button"
             onClick={onDownloadPdf}
             disabled={isExportingPdf}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-purple px-3.5 py-1.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-brand-purple/90 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Download className="h-4 w-4" aria-hidden="true" />
             <span>{isExportingPdf ? "Generating PDF..." : "Download PDF"}</span>

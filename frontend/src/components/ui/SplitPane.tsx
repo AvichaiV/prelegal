@@ -23,7 +23,7 @@ export function SplitPane({
   ];
 
   return (
-    <div className="flex flex-1 flex-col lg:overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col lg:overflow-hidden">
       {/* Mobile view switcher */}
       <div className="flex border-b border-slate-200 bg-white px-4 py-2 lg:hidden print:hidden">
         <div
@@ -42,8 +42,8 @@ export function SplitPane({
                 onClick={() => setActiveTab(tab.id)}
                 className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
                   isActive
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-white text-brand-navy shadow-xs"
+                    : "text-brand-gray hover:text-brand-navy"
                 }`}
               >
                 {tab.label}
@@ -54,13 +54,13 @@ export function SplitPane({
       </div>
 
       {/* Split panes */}
-      <div className="flex-1 lg:grid lg:grid-cols-2 lg:overflow-hidden print:block print:overflow-visible">
+      <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-2 lg:grid-rows-1 lg:overflow-hidden print:block print:overflow-visible">
         <section
           id="split-panel-left"
           aria-label={leftLabel}
           className={`${
-            activeTab === "left" ? "block" : "hidden"
-          } border-r border-slate-200 bg-white lg:block lg:overflow-y-auto print:hidden`}
+            activeTab === "left" ? "flex" : "hidden"
+          } min-h-0 flex-1 flex-col border-r border-slate-200 bg-white lg:flex lg:overflow-hidden print:hidden`}
         >
           {left}
         </section>
@@ -70,7 +70,7 @@ export function SplitPane({
           aria-label={rightLabel}
           className={`${
             activeTab === "right" ? "block" : "hidden"
-          } bg-slate-100 lg:block lg:overflow-y-auto print:block print:bg-white print:overflow-visible`}
+          } min-h-0 flex-1 bg-slate-100 lg:block lg:overflow-y-auto print:block print:bg-white print:overflow-visible`}
         >
           {right}
         </section>
