@@ -1,15 +1,21 @@
-"""Stateless AI chat route for drafting all supported Common Paper legal documents."""
+"""Authenticated AI chat route for drafting all supported Common Paper legal documents."""
 
-from fastapi import APIRouter, HTTPException, status
+from typing import Annotated
 
+from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.auth import get_current_user
 from app.chat import ChatConfigError, ChatUpstreamError, generate_chat_reply
-from app.schemas import ChatRequest, ChatResponse
+from app.schemas import ChatRequest, ChatResponse, UserResponse
 
 router = APIRouter(tags=["chat"])
 
 
 @router.post("/chat", response_model=ChatResponse)
-def post_chat(payload: ChatRequest) -> ChatResponse:
+def post_chat(
+    payload: ChatRequest,
+    _current_user: Annotated[UserResponse, Depends(get_current_user)],
+) -> ChatResponse:
     """Process a user chat turn and return reply, document selection, and field updates."""
     try:
         assistant_message, document_type, suggested_document_type, updates = generate_chat_reply(

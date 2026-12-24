@@ -176,8 +176,16 @@ def test_build_llm_messages_handles_unselected_and_active_documents() -> None:
     assert "badKey" not in csa_messages[0]["content"]
 
 
+def test_post_chat_requires_authentication(client: TestClient) -> None:
+    response = client.post(
+        "/api/chat",
+        json={"messages": [{"role": "user", "content": "Hello"}], "current_values": {}},
+    )
+    assert response.status_code == 401
+
+
 def test_post_chat_selects_document_from_unselected_state(
-    client: TestClient,
+    auth_client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, Any] = {}
@@ -198,7 +206,7 @@ def test_post_chat_selects_document_from_unselected_state(
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     monkeypatch.setattr(chat_module, "completion", fake_completion)
 
-    response = client.post(
+    response = auth_client.post(
         "/api/chat",
         json={
             "document_type": None,
@@ -222,7 +230,7 @@ def test_post_chat_selects_document_from_unselected_state(
 
 
 def test_post_chat_suggests_closest_template_for_unsupported_document(
-    client: TestClient,
+    auth_client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
@@ -241,7 +249,7 @@ def test_post_chat_suggests_closest_template_for_unsupported_document(
         ),
     )
 
-    response = client.post(
+    response = auth_client.post(
         "/api/chat",
         json={
             "document_type": None,
@@ -258,7 +266,7 @@ def test_post_chat_suggests_closest_template_for_unsupported_document(
 
 
 def test_post_chat_handles_empty_assistant_message(
-    client: TestClient,
+    auth_client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
@@ -274,7 +282,7 @@ def test_post_chat_handles_empty_assistant_message(
             )
         ),
     )
-    with_updates = client.post(
+    with_updates = auth_client.post(
         "/api/chat",
         json={
             "document_type": "mutual-nda",
@@ -292,7 +300,7 @@ def test_post_chat_handles_empty_assistant_message(
             _llm_payload(assistant_message="  ", document_type="mutual-nda")
         ),
     )
-    without_updates = client.post(
+    without_updates = auth_client.post(
         "/api/chat",
         json={
             "document_type": "mutual-nda",
@@ -304,11 +312,11 @@ def test_post_chat_handles_empty_assistant_message(
 
 
 def test_post_chat_returns_503_when_api_key_missing(
-    client: TestClient,
+    auth_client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    response = client.post(
+    response = auth_client.post(
         "/api/chat",
         json={"messages": [{"role": "user", "content": "Hello"}], "current_values": {}},
     )
@@ -316,7 +324,7 @@ def test_post_chat_returns_503_when_api_key_missing(
 
 
 def test_post_chat_returns_502_on_upstream_error_or_malformed_json(
-    client: TestClient,
+    auth_client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
@@ -326,7 +334,7 @@ def test_post_chat_returns_502_on_upstream_error_or_malformed_json(
 
     monkeypatch.setattr(chat_module, "completion", failing_completion)
     assert (
-        client.post(
+        auth_client.post(
             "/api/chat",
             json={"messages": [{"role": "user", "content": "Hello"}], "current_values": {}},
         ).status_code
@@ -339,7 +347,7 @@ def test_post_chat_returns_502_on_upstream_error_or_malformed_json(
         lambda **_: _fake_completion_response("{not valid json"),
     )
     assert (
-        client.post(
+        auth_client.post(
             "/api/chat",
             json={"messages": [{"role": "user", "content": "Hello"}], "current_values": {}},
         ).status_code
@@ -347,10 +355,14 @@ def test_post_chat_returns_502_on_upstream_error_or_malformed_json(
     )
 
 
-def test_post_chat_returns_422_on_empty_messages_or_invalid_doc_type(client: TestClient) -> None:
-    assert client.post("/api/chat", json={"messages": [], "current_values": {}}).status_code == 422
+def test_post_chat_returns_422_on_empty_messages_or_invalid_doc_type(
+    auth_client: TestClient,
+) -> None:
     assert (
-        client.post(
+        auth_client.post("/api/chat", json={"messages": [], "current_values": {}}).status_code == 422
+    )
+    assert (
+        auth_client.post(
             "/api/chat",
             json={
                 "document_type": "not-a-real-doc",

@@ -32,3 +32,14 @@ def client(settings: Settings) -> Generator[TestClient, None, None]:
     app = create_app(settings)
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture()
+def auth_client(client: TestClient) -> TestClient:
+    """Return a TestClient signed in as a default test user."""
+    res = client.post(
+        "/api/auth/signup",
+        json={"email": "tester@example.com", "password": "strongpassword123", "name": "Tester"},
+    )
+    assert res.status_code == 201
+    return client

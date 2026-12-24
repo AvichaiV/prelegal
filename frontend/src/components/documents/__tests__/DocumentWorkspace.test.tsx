@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseLegalTemplate } from "@/domain/documents/parser";
 import { getDocumentDefinition } from "@/domain/documents/registry";
 import * as chatClient from "@/services/chat/chatClient";
+import * as documentsClient from "@/services/documents/documentsClient";
 import * as templateClient from "@/services/templates/templateClient";
 import { DocumentWorkspace } from "../DocumentWorkspace";
 
@@ -23,10 +24,18 @@ const SAMPLE_PSA_TERMS = parseLegalTemplate(
   getDocumentDefinition("psa")
 );
 
+const TEST_USER = {
+  id: 1,
+  email: "alice@example.com",
+  name: "Alice Smith",
+  created_at: "2026-12-24 10:00:00",
+};
+
 describe("DocumentWorkspace multi-document integration", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     templateClient.clearTemplateCache();
+    vi.spyOn(documentsClient, "listDocuments").mockResolvedValue([]);
     vi.spyOn(templateClient, "fetchParsedTemplate").mockImplementation(
       async (docDef) => {
         if (docDef.id === "psa") return SAMPLE_PSA_TERMS;
@@ -87,7 +96,6 @@ describe("DocumentWorkspace multi-document integration", () => {
 
     render(<DocumentWorkspace />);
 
-    // 1. Ask for an unsupported document -> renders one-click suggestion chip
     const input = screen.getByLabelText("Message the AI drafting assistant");
     await user.type(input, "Draft an employment contract");
     await user.click(screen.getByRole("button", { name: /^send$/i }));
@@ -104,7 +112,6 @@ describe("DocumentWorkspace multi-document integration", () => {
       })
     ).toBeInTheDocument();
 
-    // 2. Populate PSA fields via AI chat
     await user.type(input, "Provider is CloudCo, Customer is Buyer Inc, Delaware law.");
     await user.click(screen.getByRole("button", { name: /^send$/i }));
 
@@ -112,7 +119,6 @@ describe("DocumentWorkspace multi-document integration", () => {
     expect(within(preview).getByText("Buyer Inc")).toBeInTheDocument();
     expect(within(preview).getByText("API integration")).toBeInTheDocument();
 
-    // 3. Switch to CSA via header selector -> keeps chat history & carries over parties!
     await user.selectOptions(screen.getByLabelText("Document type"), "csa");
 
     expect(
@@ -126,12 +132,94 @@ describe("DocumentWorkspace multi-document integration", () => {
       screen.getByText("Updated Provider to CloudCo and Customer to Buyer Inc.")
     ).toBeInTheDocument();
 
-    // 4. Manual Form works for generic documents (CSA)
     await user.click(screen.getByRole("button", { name: "Manual Form" }));
     await user.type(
       screen.getByLabelText("Subscription Period"),
       "12 months"
     );
     expect(within(preview).getByText("12 months")).toBeInTheDocument();
+  });
+
+  it("saves, reopens, and deletes user documents via My Documents drawer", async () => {
+    const user = userEvent.setup();
+    const createSpy = vi
+      .spyOn(documentsClient, "createDocument")
+      .mockResolvedValue({
+        id: 42,
+        document_type: "csa",
+        title: "CloudCo Master CSA",
+        created_at: "2026-12-24 12:00:00",
+        updated_at: "2026-12-24 12:00:00",
+        values: {
+          fields: { subscriptionPeriod: "12 months" },
+          party1: { company: "CloudCo" },
+        },
+        messages: [],
+      });
+    const listSpy = vi.spyOn(documentsClient, "listDocuments").mockResolvedValue([
+      {
+        id: 42,
+        document_type: "csa",
+        title: "CloudCo Master CSA",
+        created_at: "2026-12-24 12:00:00",
+        updated_at: "2026-12-24 12:00:00",
+      },
+    ]);
+    const getSpy = vi.spyOn(documentsClient, "getDocument").mockResolvedValue({
+      id: 42,
+      document_type: "csa",
+      title: "CloudCo Master CSA",
+      created_at: "2026-12-24 12:00:00",
+      updated_at: "2026-12-24 12:00:00",
+      values: {
+        fields: { subscriptionPeriod: "24 months" },
+        party1: { company: "CloudCo" },
+      },
+      messages: [
+        { role: "user", content: "Make it 24 months" },
+        { role: "assistant", content: "Updated to 24 months." },
+      ],
+    });
+    const deleteSpy = vi
+      .spyOn(documentsClient, "deleteDocument")
+      .mockResolvedValue(undefined);
+
+    render(<DocumentWorkspace user={TEST_USER} onSignOut={vi.fn()} />);
+
+    await user.click(
+      screen.getByRole("button", { name: /Cloud Service Agreement \(CSA\)/i })
+    );
+    await screen.findByRole("region", { name: "Live Preview" });
+
+    const titleInput = screen.getByLabelText("Document Title:");
+    await user.type(titleInput, "CloudCo Master CSA");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByRole("button", { name: /^saved$/i })
+    ).toBeInTheDocument();
+
+    // Open My Documents drawer, reopen saved doc, then delete it
+    await user.click(screen.getByRole("button", { name: /my documents/i }));
+    expect(listSpy).toHaveBeenCalled();
+
+    const drawer = screen.getByRole("dialog", { name: "My Documents" });
+    await user.click(
+      within(drawer).getByRole("button", { name: /^CloudCo Master CSA/i })
+    );
+    expect(getSpy).toHaveBeenCalledWith(42, expect.any(AbortSignal));
+    expect(await screen.findByText("Updated to 24 months.")).toBeInTheDocument();
+
+    // Reopen drawer and delete with inline 2-step confirm
+    await user.click(screen.getByRole("button", { name: /my documents/i }));
+    const drawer2 = screen.getByRole("dialog", { name: "My Documents" });
+    await user.click(
+      within(drawer2).getByRole("button", {
+        name: "Delete CloudCo Master CSA",
+      })
+    );
+    await user.click(within(drawer2).getByRole("button", { name: "Confirm" }));
+    expect(deleteSpy).toHaveBeenCalledWith(42);
   });
 });

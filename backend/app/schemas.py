@@ -115,3 +115,32 @@ class ChatResponse(BaseModel):
     document_type: DocumentTypeId | None = None
     suggested_document_type: DocumentTypeId | None = None
     updates: dict[str, Any] = Field(default_factory=dict)
+
+
+DocumentTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class DocumentPayload(BaseModel):
+    """Payload for creating or updating a user-owned saved legal document."""
+
+    document_type: DocumentTypeId
+    title: DocumentTitle
+    values: DocumentValuesPayload = Field(default_factory=DocumentValuesPayload)
+    messages: list[ChatMessage] = Field(default_factory=list, max_length=50)
+
+
+class DocumentSummary(BaseModel):
+    """Compact summary returned when listing a user's saved documents."""
+
+    id: int
+    document_type: DocumentTypeId
+    title: str
+    created_at: str
+    updated_at: str
+
+
+class DocumentDetail(DocumentSummary):
+    """Full saved document including persisted values and chat history."""
+
+    values: dict[str, Any]
+    messages: list[ChatMessage]

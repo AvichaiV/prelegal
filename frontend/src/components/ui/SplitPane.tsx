@@ -70,7 +70,7 @@ export function SplitPane({
           aria-label={rightLabel}
           className={`${
             activeTab === "right" ? "block" : "hidden"
-          } min-h-0 flex-1 bg-slate-100 lg:block lg:overflow-y-auto print:block print:bg-white print:overflow-visible`}
+          } min-h-0 flex-1 overflow-y-auto bg-slate-100 lg:block print:block print:bg-white print:overflow-visible`}
         >
           {right}
         </section>

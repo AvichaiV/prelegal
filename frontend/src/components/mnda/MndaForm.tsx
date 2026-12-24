@@ -171,7 +171,7 @@ function RadioOptionCard({
     <div
       className={`flex items-start gap-3 rounded-lg border p-3 transition-colors ${
         checked
-          ? "border-slate-900 bg-slate-50"
+          ? "border-brand-blue bg-brand-blue/5"
           : "border-slate-200 hover:bg-slate-50"
       }`}
     >
@@ -181,7 +181,7 @@ function RadioOptionCard({
         name={name}
         checked={checked}
         onChange={onSelect}
-        className="mt-1 h-4 w-4 cursor-pointer accent-slate-900"
+        className="mt-1 h-4 w-4 cursor-pointer accent-brand-blue"
       />
       <div className="flex flex-1 flex-wrap items-center gap-2 text-sm text-slate-800">
         {children}

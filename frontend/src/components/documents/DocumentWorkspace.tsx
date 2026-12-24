@@ -31,6 +31,12 @@ import {
   type MndaFormValues,
   type PartyInfo,
 } from "@/domain/mnda/types";
+import {
+  suggestDocumentTitle,
+  useSavedDocuments,
+} from "@/hooks/useSavedDocuments";
+import { ApiError } from "@/services/api";
+import type { UserProfile } from "@/services/auth/authClient";
 import { sendChatMessage, type ChatTurn } from "@/services/chat/chatClient";
 import { downloadDocumentMarkdown } from "@/services/export/markdownExporter";
 import { downloadDocumentPdf } from "@/services/export/pdfExporter";
@@ -47,6 +53,13 @@ import { MndaForm } from "@/components/mnda/MndaForm";
 import { DocumentCatalog } from "./DocumentCatalog";
 import { DocumentPreview } from "./DocumentPreview";
 import { GenericDocumentForm } from "./GenericDocumentForm";
+import { SavedDocumentsDrawer } from "./SavedDocumentsDrawer";
+
+interface DocumentWorkspaceProps {
+  user?: UserProfile;
+  onSignOut?: () => void;
+  onUnauthorized?: () => void;
+}
 
 const MAX_HISTORY_MESSAGES = 50;
 
@@ -66,7 +79,17 @@ function getLocalIsoDate(): string {
   return new Intl.DateTimeFormat("en-CA").format(new Date());
 }
 
-export function DocumentWorkspace() {
+function toChatHistory(messages: ChatUiMessage[]): ChatTurn[] {
+  return messages
+    .filter((msg) => msg.id !== WELCOME_MESSAGE.id)
+    .map((msg) => ({ role: msg.role, content: msg.content }));
+}
+
+export function DocumentWorkspace({
+  user,
+  onSignOut,
+  onUnauthorized,
+}: DocumentWorkspaceProps = {}) {
   const [selectedDocId, setSelectedDocId] = useState<DocumentTypeId | null>(null);
   const [mndaValues, setMndaValues] = useState<MndaFormValues>(() =>
     createDefaultMndaValues("")
@@ -87,12 +110,33 @@ export function DocumentWorkspace() {
   const [resetKey, setResetKey] = useState(0);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   const hasEditedRef = useRef(false);
   const chatAbortRef = useRef<AbortController | null>(null);
   const pendingUserMsgIdRef = useRef<string | null>(null);
   const templateAbortRef = useRef<AbortController | null>(null);
   const messageCounterRef = useRef(0);
+
+  const saved = useSavedDocuments({
+    enabled: Boolean(user),
+    onUnauthorized,
+  });
+  const { startNew: resetSavedDoc, markDirty: markSavedDirty, activeDocId } =
+    saved;
+
+  const abortPendingChat = useCallback((removePendingUserMsg = false) => {
+    if (chatAbortRef.current) {
+      chatAbortRef.current.abort();
+      chatAbortRef.current = null;
+    }
+    setIsSendingChat(false);
+    const pendingId = pendingUserMsgIdRef.current;
+    pendingUserMsgIdRef.current = null;
+    if (removePendingUserMsg && pendingId) {
+      setMessages((prev) => prev.filter((msg) => msg.id !== pendingId));
+    }
+  }, []);
 
   const nextMessageId = (role: "user" | "assistant"): string => {
     messageCounterRef.current += 1;
@@ -120,10 +164,7 @@ export function DocumentWorkspace() {
     party1: PartyInfo;
     party2: PartyInfo;
   } => {
-    if (selectedDocId === "mutual-nda") {
-      return { party1: mndaValues.party1, party2: mndaValues.party2 };
-    }
-    if (genericValues) {
+    if (selectedDocId !== "mutual-nda" && genericValues) {
       return { party1: genericValues.party1, party2: genericValues.party2 };
     }
     return { party1: mndaValues.party1, party2: mndaValues.party2 };
@@ -165,16 +206,7 @@ export function DocumentWorkspace() {
     (nextId: DocumentTypeId | null) => {
       if (nextId === selectedDocId) return;
 
-      if (chatAbortRef.current) {
-        chatAbortRef.current.abort();
-        chatAbortRef.current = null;
-        setIsSendingChat(false);
-        const pendingId = pendingUserMsgIdRef.current;
-        pendingUserMsgIdRef.current = null;
-        if (pendingId) {
-          setMessages((prev) => prev.filter((msg) => msg.id !== pendingId));
-        }
-      }
+      abortPendingChat(true);
 
       if (nextId === null) {
         templateAbortRef.current?.abort();
@@ -184,7 +216,12 @@ export function DocumentWorkspace() {
         setTemplateStatus("idle");
         setTemplateError(null);
         setLeftMode("chat");
+        resetSavedDoc();
         return;
+      }
+
+      if (activeDocId !== null) {
+        resetSavedDoc();
       }
 
       const today = getLocalIsoDate();
@@ -205,11 +242,22 @@ export function DocumentWorkspace() {
         setGenericValues(createDefaultGenericValues(nextDef, today, carried));
       }
 
+      if (selectedDocId !== null) {
+        markSavedDirty();
+      }
       setSelectedDocId(nextId);
       setExportError(null);
       loadTemplateForDoc(nextId);
     },
-    [selectedDocId, getCurrentParties, loadTemplateForDoc]
+    [
+      selectedDocId,
+      activeDocId,
+      abortPendingChat,
+      getCurrentParties,
+      loadTemplateForDoc,
+      resetSavedDoc,
+      markSavedDirty,
+    ]
   );
 
   const mndaErrors = useMemo(
@@ -240,6 +288,16 @@ export function DocumentWorkspace() {
     return composeGenericDocument(selectedDocDef, genericValues, parsedTerms);
   }, [selectedDocId, selectedDocDef, parsedTerms, mndaValues, genericValues]);
 
+  const suggestedTitle = useMemo(() => {
+    if (!selectedDocId) return "";
+    const parties = getCurrentParties();
+    return suggestDocumentTitle(
+      selectedDocId,
+      parties.party1.company,
+      parties.party2.company
+    );
+  }, [selectedDocId, getCurrentParties]);
+
   const handleSendChatMessage = async (
     content: string
   ): Promise<SendMessageStatus> => {
@@ -255,9 +313,7 @@ export function DocumentWorkspace() {
     };
 
     const nextHistory: ChatTurn[] = [
-      ...messages
-        .filter((msg) => msg.id !== WELCOME_MESSAGE.id)
-        .map((msg) => ({ role: msg.role, content: msg.content })),
+      ...toChatHistory(messages),
       { role: "user" as const, content },
     ].slice(-MAX_HISTORY_MESSAGES);
 
@@ -289,6 +345,9 @@ export function DocumentWorkspace() {
 
       const targetDocId = reply.document_type ?? selectedDocId;
       const switched = Boolean(targetDocId && targetDocId !== selectedDocId);
+      if (switched && activeDocId !== null) {
+        resetSavedDoc();
+      }
       const today = getLocalIsoDate();
       const carried = getCurrentParties();
 
@@ -298,6 +357,7 @@ export function DocumentWorkspace() {
         const mndaUpdates = reply.updates as MndaFieldUpdates;
         updatedLabels = describeMndaUpdates(mndaUpdates);
         hasEditedRef.current = true;
+        saved.markDirty();
         if (switched) {
           setGenericValues(null);
           const base = {
@@ -316,6 +376,7 @@ export function DocumentWorkspace() {
         const genUpdates = reply.updates as GenericDocumentUpdates;
         updatedLabels = describeGenericUpdates(genUpdates, targetDef);
         hasEditedRef.current = true;
+        saved.markDirty();
         if (switched || !genericValues) {
           const base = createDefaultGenericValues(targetDef, today, carried);
           setGenericValues(applyGenericUpdates(base, genUpdates, targetDef));
@@ -345,6 +406,10 @@ export function DocumentWorkspace() {
       if (error instanceof Error && error.name === "AbortError") {
         return "aborted";
       }
+      if (error instanceof ApiError && error.status === 401) {
+        onUnauthorized?.();
+        return "aborted";
+      }
       setMessages((prev) => prev.filter((msg) => msg.id !== userMessage.id));
       setChatError(
         error instanceof Error
@@ -359,6 +424,116 @@ export function DocumentWorkspace() {
         setIsSendingChat(false);
       }
     }
+  };
+
+  const handleSaveDocument = async () => {
+    if (!selectedDocId) return;
+    const parties = getCurrentParties();
+    const valuesPayload =
+      selectedDocId === "mutual-nda" ? mndaValues : (genericValues ?? {});
+    const chatHistory = toChatHistory(messages);
+
+    const result = await saved.save({
+      documentType: selectedDocId,
+      values: valuesPayload,
+      messages: chatHistory,
+      party1Company: parties.party1.company,
+      party2Company: parties.party2.company,
+    });
+    if (result) {
+      hasEditedRef.current = false;
+    }
+  };
+
+  const confirmDiscardIfDirty = (promptText: string): boolean => {
+    if (
+      (saved.isDirty || hasEditedRef.current) &&
+      typeof window !== "undefined" &&
+      !window.confirm(promptText)
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  const handleOpenSavedDocument = async (id: number) => {
+    if (
+      !confirmDiscardIfDirty(
+        "You have unsaved changes. Open this saved agreement and discard them?"
+      )
+    ) {
+      return;
+    }
+    const detail = await saved.open(id);
+    if (!detail) return;
+
+    abortPendingChat();
+    setChatError(null);
+    setExportError(null);
+
+    const today = getLocalIsoDate();
+    if (detail.document_type === "mutual-nda") {
+      setGenericValues(null);
+      setMndaValues(
+        applyMndaUpdates(
+          createDefaultMndaValues(today),
+          detail.values as MndaFieldUpdates
+        )
+      );
+    } else {
+      const def = getDocumentDefinition(detail.document_type);
+      setGenericValues(
+        applyGenericUpdates(
+          createDefaultGenericValues(def, today),
+          detail.values as GenericDocumentUpdates,
+          def
+        )
+      );
+    }
+
+    const restoredMessages: ChatUiMessage[] = [
+      WELCOME_MESSAGE,
+      ...detail.messages.map((turn) => ({
+        id: nextMessageId(turn.role),
+        role: turn.role,
+        content: turn.content,
+      })),
+    ];
+
+    setMessages(restoredMessages);
+    setResetKey((prev) => prev + 1);
+    setSelectedDocId(detail.document_type);
+    hasEditedRef.current = false;
+    setIsDrawerOpen(false);
+    loadTemplateForDoc(detail.document_type);
+  };
+
+  const handleNewDocument = () => {
+    if (
+      !confirmDiscardIfDirty(
+        "You have unsaved changes. Start a new agreement and discard them?"
+      )
+    ) {
+      return;
+    }
+    abortPendingChat();
+    templateAbortRef.current?.abort();
+    templateAbortRef.current = null;
+
+    hasEditedRef.current = false;
+    setChatError(null);
+    setExportError(null);
+    setSelectedDocId(null);
+    setParsedTerms(null);
+    setTemplateStatus("idle");
+    setTemplateError(null);
+    setLeftMode("chat");
+    setMessages([WELCOME_MESSAGE]);
+    setResetKey((prev) => prev + 1);
+    setMndaValues(createDefaultMndaValues(getLocalIsoDate()));
+    setGenericValues(null);
+    resetSavedDoc();
+    setIsDrawerOpen(false);
   };
 
   const getFilenameBase = (): string => {
@@ -408,21 +583,19 @@ export function DocumentWorkspace() {
 
   const handleReset = () => {
     if (
-      hasEditedRef.current &&
-      typeof window !== "undefined" &&
-      !window.confirm("Reset all agreement fields and chat back to defaults?")
+      !confirmDiscardIfDirty(
+        "Reset all agreement fields and chat back to defaults?"
+      )
     ) {
       return;
     }
-    chatAbortRef.current?.abort();
-    chatAbortRef.current = null;
-    pendingUserMsgIdRef.current = null;
+    abortPendingChat();
     hasEditedRef.current = false;
-    setIsSendingChat(false);
     setChatError(null);
     setExportError(null);
     setMessages([WELCOME_MESSAGE]);
     setResetKey((prev) => prev + 1);
+    resetSavedDoc();
 
     const today = getLocalIsoDate();
     setMndaValues(createDefaultMndaValues(today));
@@ -472,7 +645,7 @@ export function DocumentWorkspace() {
   })();
 
   return (
-    <div className="flex min-h-screen flex-col lg:h-screen print:block print:h-auto">
+    <div className="flex min-h-[100dvh] flex-col lg:h-[100dvh] lg:overflow-hidden print:block print:h-auto print:overflow-visible">
       <ExportToolbar
         selectedDocId={selectedDocId}
         onSelectDocument={selectDocument}
@@ -484,6 +657,25 @@ export function DocumentWorkspace() {
         onDownloadMarkdown={handleDownloadMarkdown}
         onDownloadPdf={handleDownloadPdf}
         onReset={handleReset}
+        user={user}
+        onSignOut={onSignOut}
+        savedCount={saved.documents.length}
+        onOpenDocuments={
+          user
+            ? () => {
+                setIsDrawerOpen(true);
+                void saved.refreshList();
+              }
+            : undefined
+        }
+        documentTitle={saved.title}
+        suggestedTitle={suggestedTitle}
+        onTitleChange={user ? saved.updateTitle : undefined}
+        saveStatus={saved.saveStatus}
+        isDirty={saved.isDirty}
+        saveError={saved.saveError}
+        onDismissSaveError={() => saved.setSaveError(null)}
+        onSave={user ? () => void handleSaveDocument() : undefined}
       />
 
       <SplitPane
@@ -556,6 +748,7 @@ export function DocumentWorkspace() {
                   errors={mndaErrors}
                   onChange={(next) => {
                     hasEditedRef.current = true;
+                    saved.markDirty();
                     setMndaValues(next);
                   }}
                 />
@@ -568,6 +761,7 @@ export function DocumentWorkspace() {
                   errors={genericErrors}
                   onChange={(next) => {
                     hasEditedRef.current = true;
+                    saved.markDirty();
                     setGenericValues(next);
                   }}
                 />
@@ -577,6 +771,21 @@ export function DocumentWorkspace() {
         }
         right={rightPane}
       />
+
+      {user && isDrawerOpen && (
+        <SavedDocumentsDrawer
+          documents={saved.documents}
+          activeDocId={saved.activeDocId}
+          isLoading={saved.isLoadingList}
+          error={saved.listError}
+          openingId={saved.openingId}
+          deletingId={saved.deletingId}
+          onClose={() => setIsDrawerOpen(false)}
+          onNewDocument={handleNewDocument}
+          onOpenDocument={(id) => void handleOpenSavedDocument(id)}
+          onDeleteDocument={(id) => void saved.remove(id)}
+        />
+      )}
     </div>
   );
 }
