@@ -10,7 +10,68 @@ async function readDownloadBuffer(download: Download): Promise<Buffer> {
 }
 
 test.describe("Mutual NDA Creator E2E", () => {
-  test("fills out form, updates live preview, and downloads valid .md and .pdf files", async ({
+  test("populates Mutual NDA via AI Chat and reflects updates in preview and Manual Form", async ({
+    page,
+  }) => {
+    await page.route("**/api/chat", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          assistant_message:
+            "I updated the agreement for Acme Corp and Beta LLC under Delaware law.",
+          updates: {
+            purpose: "Evaluating a joint AI partnership.",
+            effectiveDate: "2026-12-24",
+            mndaTerm: { kind: "expires", years: 2 },
+            confidentialityTerm: { kind: "perpetuity" },
+            governingLaw: "Delaware",
+            jurisdiction: "New Castle County, Delaware",
+            party1: { company: "Acme Corp", printName: "Alice Smith", title: "CEO" },
+            party2: { company: "Beta LLC", printName: "Bob Jones", title: "CTO" },
+          },
+        }),
+      });
+    });
+
+    await page.goto("/");
+
+    await expect(
+      page.getByText(/I can help you draft your Mutual NDA/i)
+    ).toBeVisible();
+
+    const chatInput = page.getByLabel("Message the AI drafting assistant");
+    await chatInput.fill(
+      "Draft a 2-year Mutual NDA between Acme Corp and Beta LLC under Delaware law."
+    );
+    await page.getByRole("button", { name: /^send$/i }).click();
+
+    await expect(
+      page.getByText(
+        "I updated the agreement for Acme Corp and Beta LLC under Delaware law."
+      )
+    ).toBeVisible();
+
+    const preview = page.getByRole("region", { name: "Live Preview" });
+    await expect(page.getByText("Ready to download")).toBeVisible();
+    await expect(
+      preview.getByText("Evaluating a joint AI partnership.")
+    ).toBeVisible();
+    await expect(
+      preview.getByText("Expires 2 years from Effective Date.")
+    ).toBeVisible();
+    await expect(preview.getByText("In perpetuity.")).toBeVisible();
+    await expect(preview.getByText("Governing Law: Delaware")).toBeVisible();
+    await expect(preview.getByText("Acme Corp")).toBeVisible();
+    await expect(preview.getByText("Beta LLC")).toBeVisible();
+
+    await page.getByRole("button", { name: "Manual Form" }).click();
+    await expect(page.getByLabel("Governing Law (State)")).toHaveValue(
+      "Delaware"
+    );
+  });
+
+  test("fills out manual form, updates live preview, and downloads valid .md and .pdf files", async ({
     page,
   }) => {
     await page.goto("/");
@@ -18,6 +79,8 @@ test.describe("Mutual NDA Creator E2E", () => {
     await expect(
       page.getByRole("heading", { name: "Prelegal" })
     ).toBeVisible();
+
+    await page.getByRole("button", { name: "Manual Form" }).click();
 
     const preview = page.getByRole("region", { name: "Live Preview" });
     await expect(

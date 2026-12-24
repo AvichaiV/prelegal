@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from dotenv import load_dotenv
 from fastapi import Request
 
 DEFAULT_SESSION_TTL_SECONDS = 60 * 60 * 24 * 7
@@ -32,6 +33,7 @@ def load_settings() -> Settings:
     """Build Settings from environment variables with local defaults."""
     default_root = Path(__file__).resolve().parents[2]
     repo_root = Path(os.environ.get("REPO_ROOT", default_root)).resolve()
+    load_dotenv(repo_root / ".env", override=False)
     database_path = Path(
         os.environ.get("DATABASE_PATH", repo_root / "backend" / "prelegal.db")
     ).resolve()

@@ -7,8 +7,8 @@ A web platform for drafting common legal agreements, starting with an interactiv
 ## Architecture
 
 - **`templates/` & `catalog.json`:** 12 Common Paper Markdown legal agreement templates (CC BY 4.0) indexed in `catalog.json`.
-- **`frontend/`:** Next.js (App Router) + TypeScript + Tailwind CSS static export (`out/`), serving the interactive Mutual NDA split-pane workspace with live preview and client-side PDF/Markdown downloads.
-- **`backend/`:** Python `uv` + FastAPI server serving the static frontend on `http://localhost:8000`, an ephemeral SQLite database (recreated on container start) with user auth endpoints (`/api/auth/signup`, `/signin`, `/signout`, `/me`), `/api/health`, `/api/catalog`, and `/api/templates/{filename}`.
+- **`frontend/`:** Next.js (App Router) + TypeScript + Tailwind CSS static export (`out/`), featuring a split-pane Mutual NDA workspace with an **AI Chat** drafting assistant (plus a Manual Form toggle), live preview, and client-side PDF/Markdown downloads.
+- **`backend/`:** Python `uv` + FastAPI server serving the static frontend on `http://localhost:8000`, an ephemeral SQLite database (recreated on container start) with user auth endpoints (`/api/auth/signup`, `/signin`, `/signout`, `/me`), AI chat (`/api/chat` via LiteLLM + OpenRouter/Cerebras Structured Outputs), `/api/health`, `/api/catalog`, and `/api/templates/{filename}`.
 - **`Dockerfile`, `docker-compose.yml`, & `scripts/`:** Multi-stage Docker build and cross-platform start/stop scripts.
 
 ## Quick Start (Docker)

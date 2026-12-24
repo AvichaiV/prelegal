@@ -1,7 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseStandardTerms } from "@/domain/mnda/parser";
+import * as chatClient from "@/services/chat/chatClient";
 import * as markdownExporter from "@/services/export/markdownExporter";
 import * as pdfExporter from "@/services/export/pdfExporter";
 import { MndaWorkspace } from "../MndaWorkspace";
@@ -17,9 +18,89 @@ Common Paper Mutual Non-Disclosure Agreement [Version 1.1](https://commonpaper.c
 );
 
 describe("MndaWorkspace component integration", () => {
-  it("updates live preview as user fills form fields and toggles term options", async () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("defaults to AI Chat with static welcome message and updates live preview from AI replies", async () => {
+    const user = userEvent.setup();
+    const chatSpy = vi.spyOn(chatClient, "sendChatMessage").mockResolvedValue({
+      assistant_message: "Updated Acme Corp, Beta LLC, and Delaware law.",
+      updates: {
+        purpose: "Exploring a joint AI partnership.",
+        governingLaw: "Delaware",
+        jurisdiction: "New Castle County, Delaware",
+        party1: { company: "Acme Corp" },
+        party2: { company: "Beta LLC" },
+      },
+    });
+
+    render(<MndaWorkspace standardTerms={SAMPLE_STANDARD_TERMS} />);
+
+    // Static welcome message renders immediately with no LLM call
+    expect(chatSpy).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/I can help you draft your Mutual NDA/i)
+    ).toBeInTheDocument();
+
+    const input = screen.getByLabelText("Message the AI drafting assistant");
+    await user.type(
+      input,
+      "Acme Corp and Beta LLC exploring an AI partnership under Delaware law."
+    );
+    await user.click(screen.getByRole("button", { name: /send/i }));
+
+    expect(chatSpy).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByText("Updated Acme Corp, Beta LLC, and Delaware law.")
+    ).toBeInTheDocument();
+
+    const preview = screen.getByRole("region", { name: "Live Preview" });
+    expect(
+      within(preview).getByText("Exploring a joint AI partnership.")
+    ).toBeInTheDocument();
+    expect(
+      within(preview).getByText("Governing Law: Delaware")
+    ).toBeInTheDocument();
+    expect(within(preview).getByText("Acme Corp")).toBeInTheDocument();
+    expect(within(preview).getByText("Beta LLC")).toBeInTheDocument();
+    expect(screen.getByText("Ready to download")).toBeInTheDocument();
+
+    // Switching to Manual Form shows the AI-populated values
+    await user.click(screen.getByRole("button", { name: "Manual Form" }));
+    expect(screen.getByLabelText("Governing Law (State)")).toHaveValue(
+      "Delaware"
+    );
+  });
+
+  it("surfaces chat errors and restores the failed draft message", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(chatClient, "sendChatMessage").mockRejectedValue(
+      new Error("AI service unavailable")
+    );
+
+    render(<MndaWorkspace standardTerms={SAMPLE_STANDARD_TERMS} />);
+
+    const input = screen.getByLabelText("Message the AI drafting assistant");
+    await user.type(input, "Set governing law to California");
+    await user.click(screen.getByRole("button", { name: /send/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "AI service unavailable"
+    );
+    expect(input).toHaveValue("Set governing law to California");
+
+    await user.click(
+      screen.getByRole("button", { name: "Dismiss chat error" })
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("updates live preview as user fills manual form fields and toggles term options", async () => {
     const user = userEvent.setup();
     render(<MndaWorkspace standardTerms={SAMPLE_STANDARD_TERMS} />);
+
+    await user.click(screen.getByRole("button", { name: "Manual Form" }));
 
     const preview = screen.getByRole("region", { name: "Live Preview" });
 
@@ -71,6 +152,8 @@ describe("MndaWorkspace component integration", () => {
     const user = userEvent.setup();
     render(<MndaWorkspace standardTerms={SAMPLE_STANDARD_TERMS} />);
 
+    await user.click(screen.getByRole("button", { name: "Manual Form" }));
+
     const preview = screen.getByRole("region", { name: "Live Preview" });
     const mndaYearsInput = screen.getByLabelText("MNDA term in years");
 
@@ -95,6 +178,8 @@ describe("MndaWorkspace component integration", () => {
     const confirmSpy = vi.spyOn(window, "confirm");
 
     render(<MndaWorkspace standardTerms={SAMPLE_STANDARD_TERMS} />);
+
+    await user.click(screen.getByRole("button", { name: "Manual Form" }));
 
     // Untouched form resets without confirmation prompt
     await user.click(screen.getByRole("button", { name: /reset/i }));
@@ -129,6 +214,7 @@ describe("MndaWorkspace component integration", () => {
 
     render(<MndaWorkspace standardTerms={SAMPLE_STANDARD_TERMS} />);
 
+    await user.click(screen.getByRole("button", { name: "Manual Form" }));
     const party1Group = screen.getByRole("group", { name: "Party 1" });
     await user.type(within(party1Group).getByLabelText("Company"), "Acme Corp");
 

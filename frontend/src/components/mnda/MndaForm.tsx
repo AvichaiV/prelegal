@@ -14,7 +14,7 @@ interface MndaFormProps {
 }
 
 const INPUT_CLASS =
-  "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10";
+  "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-brand-gray focus:border-brand-blue focus:outline-none focus:ring-2 focus:ring-brand-blue/20";
 
 interface PartyFieldConfig {
   key: keyof PartyInfo;
@@ -58,7 +58,7 @@ function PartyFields({
 }) {
   return (
     <fieldset className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-      <legend className="px-1 text-sm font-semibold text-slate-800">
+      <legend className="px-1 text-sm font-semibold text-brand-navy">
         {title}
       </legend>
       <div className="mt-2 grid gap-3 sm:grid-cols-2">

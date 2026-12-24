@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings, load_settings
 from app.db import init_db
-from app.routes import auth, health, templates
+from app.routes import auth, chat, health, templates
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -28,6 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api_app.include_router(health.router)
     api_app.include_router(auth.router)
     api_app.include_router(templates.router)
+    api_app.include_router(chat.router)
     application.mount("/api", api_app)
 
     if app_settings.static_dir.is_dir():
