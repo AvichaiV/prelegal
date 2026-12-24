@@ -1,11 +1,9 @@
+import { renderDocumentMarkdown } from "@/domain/documents/markdown";
+import type { ComposedDocument } from "@/domain/documents/types";
 import { renderMndaMarkdown } from "@/domain/mnda/markdown";
 import type { ComposedMndaDocument } from "@/domain/mnda/types";
 
-export function downloadMndaMarkdown(
-  doc: ComposedMndaDocument,
-  filenameBase: string
-): void {
-  const markdown = renderMndaMarkdown(doc);
+function triggerMarkdownDownload(markdown: string, filenameBase: string): void {
   const blob = new Blob([markdown], {
     type: "text/markdown;charset=utf-8",
   });
@@ -23,4 +21,18 @@ export function downloadMndaMarkdown(
     URL.revokeObjectURL(url);
     throw error;
   }
+}
+
+export function downloadDocumentMarkdown(
+  doc: ComposedDocument,
+  filenameBase: string
+): void {
+  triggerMarkdownDownload(renderDocumentMarkdown(doc), filenameBase);
+}
+
+export function downloadMndaMarkdown(
+  doc: ComposedMndaDocument,
+  filenameBase: string
+): void {
+  triggerMarkdownDownload(renderMndaMarkdown(doc), filenameBase);
 }

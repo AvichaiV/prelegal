@@ -1,4 +1,4 @@
-"""Unit and route tests for the Mutual NDA AI chat endpoint."""
+"""Unit and route tests for multi-document AI chat and document registry integrity."""
 
 import json
 import os
@@ -17,13 +17,17 @@ from app.chat import (
     LLM_TIMEOUT_SECONDS,
     MODEL,
     LlmChatResult,
-    LlmMndaUpdates,
+    LlmFieldUpdate,
     LlmPartyUpdates,
     build_llm_messages,
-    normalize_mnda_updates,
+    normalize_document_updates,
 )
 from app.config import load_settings
-from app.schemas import ChatMessage, MndaValuesPayload, TermPayload
+from app.document_registry import DOCUMENT_REGISTRY, DOCUMENT_SPECS
+from app.schemas import ChatMessage, DocumentValuesPayload, TermPayload
+from app.templates import load_catalog
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _fake_completion_response(payload: dict[str, Any] | str | None) -> Any:
@@ -41,17 +45,16 @@ def _empty_party() -> dict[str, None]:
     }
 
 
-def _empty_updates(**overrides: Any) -> dict[str, Any]:
+def _llm_payload(**overrides: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
-        "purpose": None,
-        "effectiveDate": None,
+        "assistant_message": "Updated your agreement.",
+        "document_type": None,
+        "suggested_document_type": None,
+        "field_updates": [],
         "mndaTermKind": None,
         "mndaTermYears": None,
         "confidentialityTermKind": None,
         "confidentialityTermYears": None,
-        "governingLaw": None,
-        "jurisdiction": None,
-        "modifications": None,
         "party1": _empty_party(),
         "party2": _empty_party(),
     }
@@ -59,21 +62,34 @@ def _empty_updates(**overrides: Any) -> dict[str, Any]:
     return base
 
 
+def test_document_registry_matches_catalog_and_templates() -> None:
+    assert len(DOCUMENT_SPECS) == 11
+    catalog_files = {entry.filename for entry in load_catalog(REPO_ROOT)}
+    for spec in DOCUMENT_SPECS:
+        assert spec.filename in catalog_files
+        assert (REPO_ROOT / "templates" / spec.filename).is_file()
+
+
 def test_normalize_mnda_updates_clamps_years_and_filters_invalid_dates() -> None:
-    raw = LlmMndaUpdates(
-        purpose="  Joint AI pilot  ",
-        effectiveDate="2026-12-25",
+    raw = LlmChatResult(
+        assistant_message="Done.",
+        document_type="mutual-nda",
+        field_updates=[
+            LlmFieldUpdate(key="purpose", value="  Joint AI pilot  "),
+            LlmFieldUpdate(key="effectiveDate", value="2026-12-25"),
+            LlmFieldUpdate(key="governingLaw", value="Delaware"),
+            LlmFieldUpdate(key="jurisdiction", value="New Castle County, Delaware"),
+            LlmFieldUpdate(key="modifications", value=""),
+            LlmFieldUpdate(key="unknownField", value="ignored"),
+        ],
         mndaTermKind="expires",
         mndaTermYears=150,
         confidentialityTermKind="perpetuity",
-        governingLaw="Delaware",
-        jurisdiction="New Castle County, Delaware",
-        modifications="",
         party1=LlmPartyUpdates(company="Acme Corp", date="not-a-date"),
         party2=LlmPartyUpdates(company="Beta LLC", title="CTO", date="2026-12-26"),
     )
 
-    updates = normalize_mnda_updates(raw, MndaValuesPayload())
+    updates = normalize_document_updates(raw, "mutual-nda", DocumentValuesPayload())
     assert updates == {
         "purpose": "Joint AI pilot",
         "effectiveDate": "2026-12-25",
@@ -87,47 +103,80 @@ def test_normalize_mnda_updates_clamps_years_and_filters_invalid_dates() -> None
     }
 
 
-def test_normalize_mnda_updates_handles_until_terminated_and_fallback_years() -> None:
-    raw = LlmMndaUpdates(
+def test_normalize_mnda_until_terminated_and_fallback_years() -> None:
+    raw = LlmChatResult(
+        assistant_message="Done.",
+        document_type="mutual-nda",
+        field_updates=[],
         mndaTermKind="until_terminated",
         confidentialityTermYears=0,
         party1=LlmPartyUpdates(),
         party2=LlmPartyUpdates(),
     )
-    assert normalize_mnda_updates(raw, MndaValuesPayload()) == {
+    assert normalize_document_updates(raw, "mutual-nda", DocumentValuesPayload()) == {
         "mndaTerm": {"kind": "until_terminated"},
         "confidentialityTerm": {"kind": "fixed", "years": 1},
     }
 
-    raw_fallback = LlmMndaUpdates(
+    raw_fallback = LlmChatResult(
+        assistant_message="Done.",
+        document_type="mutual-nda",
+        field_updates=[],
         mndaTermKind="expires",
         party1=LlmPartyUpdates(),
         party2=LlmPartyUpdates(),
     )
-    current = MndaValuesPayload(mndaTerm=TermPayload(kind="expires", years=4))
-    assert normalize_mnda_updates(raw_fallback, current) == {
+    current = DocumentValuesPayload(mndaTerm=TermPayload(kind="expires", years=4))
+    assert normalize_document_updates(raw_fallback, "mutual-nda", current) == {
         "mndaTerm": {"kind": "expires", "years": 4},
     }
 
 
-def test_build_llm_messages_wraps_current_values_and_strips_unknown_keys() -> None:
-    payload = MndaValuesPayload.model_validate(
-        {"governingLaw": "Delaware", "injectedKey": "ignore-me"}
+def test_normalize_generic_document_updates_whitelists_keys() -> None:
+    raw = LlmChatResult(
+        assistant_message="Updated CSA.",
+        document_type="csa",
+        field_updates=[
+            LlmFieldUpdate(key="subscriptionPeriod", value=" 12 months "),
+            LlmFieldUpdate(key="effectiveDate", value="2026-12-30"),
+            LlmFieldUpdate(key="orderDate", value="invalid-date"),
+            LlmFieldUpdate(key="hallucinatedKey", value="should-be-dropped"),
+        ],
+        party1=LlmPartyUpdates(company="CloudCo"),
+        party2=LlmPartyUpdates(company="Buyer Inc"),
     )
-    messages = build_llm_messages(
-        [ChatMessage(role="user", content="We are Acme Corp.")],
-        payload,
+
+    updates = normalize_document_updates(raw, "csa", DocumentValuesPayload())
+    assert updates == {
+        "fields": {"subscriptionPeriod": "12 months", "effectiveDate": "2026-12-30"},
+        "party1": {"company": "CloudCo"},
+        "party2": {"company": "Buyer Inc"},
+    }
+
+
+def test_build_llm_messages_handles_unselected_and_active_documents() -> None:
+    unselected = build_llm_messages(
+        [ChatMessage(role="user", content="I need an agreement.")],
+        None,
+        DocumentValuesPayload(),
         today=date(2026, 12, 24),
     )
-    assert messages[0]["role"] == "system"
-    assert "2026-12-24" in messages[0]["content"]
-    assert "<current_values>" in messages[0]["content"]
-    assert '"governingLaw": "Delaware"' in messages[0]["content"]
-    assert "injectedKey" not in messages[0]["content"]
-    assert messages[1] == {"role": "user", "content": "We are Acme Corp."}
+    assert "NONE selected yet" in unselected[0]["content"]
+    assert "software-license:" in unselected[0]["content"]
+
+    csa_messages = build_llm_messages(
+        [ChatMessage(role="user", content="Set cap to 12 months fees.")],
+        "csa",
+        DocumentValuesPayload(fields={"governingLaw": "Delaware", "badKey": "ignored"}),
+        today=date(2026, 12, 24),
+    )
+    assert "Active document: csa" in csa_messages[0]["content"]
+    assert "<current_values>" in csa_messages[0]["content"]
+    assert '"governingLaw": "Delaware"' in csa_messages[0]["content"]
+    assert "badKey" not in csa_messages[0]["content"]
 
 
-def test_post_chat_calls_cerebras_litellm_and_returns_updates(
+def test_post_chat_selects_document_from_unselected_state(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -136,12 +185,14 @@ def test_post_chat_calls_cerebras_litellm_and_returns_updates(
     def fake_completion(**kwargs: Any) -> Any:
         captured.update(kwargs)
         party1 = _empty_party()
-        party1["company"] = "Acme Corp"
+        party1["company"] = "CloudCo"
         return _fake_completion_response(
-            {
-                "assistant_message": "Got it! I set Party 1 to Acme Corp and Governing Law to Delaware.",
-                "updates": _empty_updates(governingLaw="Delaware", party1=party1),
-            }
+            _llm_payload(
+                assistant_message="Started a Cloud Service Agreement for CloudCo.",
+                document_type="csa",
+                field_updates=[{"key": "governingLaw", "value": "Delaware"}],
+                party1=party1,
+            )
         )
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
@@ -150,23 +201,60 @@ def test_post_chat_calls_cerebras_litellm_and_returns_updates(
     response = client.post(
         "/api/chat",
         json={
-            "messages": [{"role": "user", "content": "Party 1 is Acme Corp in Delaware."}],
-            "current_values": {"governingLaw": ""},
+            "document_type": None,
+            "messages": [{"role": "user", "content": "I need a SaaS CSA for CloudCo in Delaware."}],
+            "current_values": {},
         },
     )
     assert response.status_code == 200
     body = response.json()
-    assert "Acme Corp" in body["assistant_message"]
+    assert body["document_type"] == "csa"
+    assert body["suggested_document_type"] is None
     assert body["updates"] == {
-        "governingLaw": "Delaware",
-        "party1": {"company": "Acme Corp"},
+        "fields": {"governingLaw": "Delaware"},
+        "party1": {"company": "CloudCo"},
     }
-
     assert captured["model"] == MODEL
     assert captured["extra_body"] == EXTRA_BODY
     assert captured["reasoning_effort"] == "low"
     assert captured["response_format"] is LlmChatResult
     assert captured["timeout"] == LLM_TIMEOUT_SECONDS
+
+
+def test_post_chat_suggests_closest_template_for_unsupported_document(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr(
+        chat_module,
+        "completion",
+        lambda **_: _fake_completion_response(
+            _llm_payload(
+                assistant_message=(
+                    "We cannot generate a freelance employment contract, but our "
+                    "Professional Services Agreement (PSA) is the closest match."
+                ),
+                document_type=None,
+                suggested_document_type="psa",
+            )
+        ),
+    )
+
+    response = client.post(
+        "/api/chat",
+        json={
+            "document_type": None,
+            "messages": [{"role": "user", "content": "Draft an employment agreement."}],
+            "current_values": {},
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["document_type"] is None
+    assert body["suggested_document_type"] == "psa"
+    assert body["updates"] == {}
+    assert "Professional Services Agreement" in body["assistant_message"]
 
 
 def test_post_chat_handles_empty_assistant_message(
@@ -175,32 +263,42 @@ def test_post_chat_handles_empty_assistant_message(
 ) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
 
-    # Empty message WITH updates uses non-empty fallback so future turns stay valid
     monkeypatch.setattr(
         chat_module,
         "completion",
         lambda **_: _fake_completion_response(
-            {"assistant_message": "   ", "updates": _empty_updates(governingLaw="Texas")}
+            _llm_payload(
+                assistant_message="   ",
+                document_type="mutual-nda",
+                field_updates=[{"key": "governingLaw", "value": "Texas"}],
+            )
         ),
     )
     with_updates = client.post(
         "/api/chat",
-        json={"messages": [{"role": "user", "content": "Texas law"}], "current_values": {}},
+        json={
+            "document_type": "mutual-nda",
+            "messages": [{"role": "user", "content": "Texas law"}],
+            "current_values": {},
+        },
     )
     assert with_updates.status_code == 200
     assert with_updates.json()["assistant_message"] == FALLBACK_UPDATE_REPLY
 
-    # Empty message WITHOUT updates returns 502
     monkeypatch.setattr(
         chat_module,
         "completion",
         lambda **_: _fake_completion_response(
-            {"assistant_message": "  ", "updates": _empty_updates()}
+            _llm_payload(assistant_message="  ", document_type="mutual-nda")
         ),
     )
     without_updates = client.post(
         "/api/chat",
-        json={"messages": [{"role": "user", "content": "Hi"}], "current_values": {}},
+        json={
+            "document_type": "mutual-nda",
+            "messages": [{"role": "user", "content": "Hi"}],
+            "current_values": {},
+        },
     )
     assert without_updates.status_code == 502
 
@@ -249,9 +347,19 @@ def test_post_chat_returns_502_on_upstream_error_or_malformed_json(
     )
 
 
-def test_post_chat_returns_422_on_empty_messages(client: TestClient) -> None:
-    response = client.post("/api/chat", json={"messages": [], "current_values": {}})
-    assert response.status_code == 422
+def test_post_chat_returns_422_on_empty_messages_or_invalid_doc_type(client: TestClient) -> None:
+    assert client.post("/api/chat", json={"messages": [], "current_values": {}}).status_code == 422
+    assert (
+        client.post(
+            "/api/chat",
+            json={
+                "document_type": "not-a-real-doc",
+                "messages": [{"role": "user", "content": "Hi"}],
+                "current_values": {},
+            },
+        ).status_code
+        == 422
+    )
 
 
 def test_load_settings_loads_dotenv_without_overriding_existing_env(
@@ -270,3 +378,4 @@ def test_load_settings_loads_dotenv_without_overriding_existing_env(
     load_settings()
     assert os.environ["OPENROUTER_API_KEY"] == "from-env"
     assert os.environ["PRELEGAL_TEST_VAR"] == "loaded"
+    assert len(DOCUMENT_REGISTRY) == 11

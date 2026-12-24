@@ -1,8 +1,13 @@
 "use client";
 
 import { AlertCircle, Download, FileText, RotateCcw, Scale, X } from "lucide-react";
+import { DOCUMENT_DEFINITIONS } from "@/domain/documents/registry";
+import type { DocumentTypeId } from "@/domain/documents/types";
 
 interface ExportToolbarProps {
+  selectedDocId?: DocumentTypeId | null;
+  onSelectDocument?: (docId: DocumentTypeId | null) => void;
+  canExport?: boolean;
   isExportingPdf: boolean;
   missingCount: number;
   exportError: string | null;
@@ -13,6 +18,9 @@ interface ExportToolbarProps {
 }
 
 export function ExportToolbar({
+  selectedDocId = "mutual-nda",
+  onSelectDocument,
+  canExport = true,
   isExportingPdf,
   missingCount,
   exportError,
@@ -29,13 +37,33 @@ export function ExportToolbar({
             <Scale className="h-4 w-4 text-brand-yellow" aria-hidden="true" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-base font-semibold tracking-tight text-brand-navy">
                 Prelegal
               </h1>
-              <span className="rounded-full bg-brand-blue/12 px-2 py-0.5 text-xs font-medium text-brand-blue">
-                Mutual NDA
-              </span>
+              {onSelectDocument ? (
+                <select
+                  aria-label="Document type"
+                  value={selectedDocId ?? ""}
+                  onChange={(e) =>
+                    onSelectDocument(
+                      e.target.value ? (e.target.value as DocumentTypeId) : null
+                    )
+                  }
+                  className="rounded-lg border border-brand-blue/30 bg-brand-blue/8 px-2.5 py-0.5 text-xs font-medium text-brand-navy focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/25 focus:outline-none"
+                >
+                  <option value="">All Templates (11)</option>
+                  {DOCUMENT_DEFINITIONS.map((doc) => (
+                    <option key={doc.id} value={doc.id}>
+                      {doc.shortName}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="rounded-full bg-brand-blue/12 px-2 py-0.5 text-xs font-medium text-brand-blue">
+                  Mutual NDA
+                </span>
+              )}
             </div>
             <p className="text-xs text-brand-gray">
               Common Paper Standard Terms (CC BY 4.0)
@@ -44,21 +72,22 @@ export function ExportToolbar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {missingCount > 0 ? (
-            <span className="hidden rounded-full bg-brand-yellow/15 px-2.5 py-1 text-xs font-medium text-brand-navy ring-1 ring-brand-yellow/40 sm:inline-flex">
-              {missingCount} key {missingCount === 1 ? "field" : "fields"} blank
-            </span>
-          ) : (
-            <span className="hidden rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 ring-1 ring-emerald-200/80 sm:inline-flex">
-              Ready to download
-            </span>
-          )}
+          {selectedDocId &&
+            (missingCount > 0 ? (
+              <span className="hidden rounded-full bg-brand-yellow/15 px-2.5 py-1 text-xs font-medium text-brand-navy ring-1 ring-brand-yellow/40 sm:inline-flex">
+                {missingCount} key {missingCount === 1 ? "field" : "fields"} blank
+              </span>
+            ) : (
+              <span className="hidden rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 ring-1 ring-emerald-200/80 sm:inline-flex">
+                Ready to download
+              </span>
+            ))}
 
           <button
             type="button"
             onClick={onReset}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
-            title="Reset form to defaults"
+            title="Reset workspace"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="sr-only sm:not-sr-only">Reset</span>
@@ -67,7 +96,8 @@ export function ExportToolbar({
           <button
             type="button"
             onClick={onDownloadMarkdown}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50"
+            disabled={!canExport}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <FileText className="h-4 w-4 text-slate-600" aria-hidden="true" />
             <span>Download .md</span>
@@ -76,7 +106,7 @@ export function ExportToolbar({
           <button
             type="button"
             onClick={onDownloadPdf}
-            disabled={isExportingPdf}
+            disabled={!canExport || isExportingPdf}
             className="inline-flex items-center gap-1.5 rounded-lg bg-brand-purple px-3.5 py-1.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-brand-purple/90 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Download className="h-4 w-4" aria-hidden="true" />

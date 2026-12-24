@@ -1,4 +1,4 @@
-"""Stateless AI chat route for drafting Mutual NDAs."""
+"""Stateless AI chat route for drafting all supported Common Paper legal documents."""
 
 from fastapi import APIRouter, HTTPException, status
 
@@ -10,10 +10,11 @@ router = APIRouter(tags=["chat"])
 
 @router.post("/chat", response_model=ChatResponse)
 def post_chat(payload: ChatRequest) -> ChatResponse:
-    """Process a user chat turn and return the assistant reply plus field updates."""
+    """Process a user chat turn and return reply, document selection, and field updates."""
     try:
-        assistant_message, updates = generate_chat_reply(
+        assistant_message, document_type, suggested_document_type, updates = generate_chat_reply(
             payload.messages,
+            payload.document_type,
             payload.current_values,
         )
     except ChatConfigError as exc:
@@ -27,4 +28,9 @@ def post_chat(payload: ChatRequest) -> ChatResponse:
             detail=str(exc),
         ) from exc
 
-    return ChatResponse(assistant_message=assistant_message, updates=updates)
+    return ChatResponse(
+        assistant_message=assistant_message,
+        document_type=document_type,
+        suggested_document_type=suggested_document_type,
+        updates=updates,
+    )

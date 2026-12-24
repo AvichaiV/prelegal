@@ -26,6 +26,8 @@ describe("MndaWorkspace component integration", () => {
     const user = userEvent.setup();
     const chatSpy = vi.spyOn(chatClient, "sendChatMessage").mockResolvedValue({
       assistant_message: "Updated Acme Corp, Beta LLC, and Delaware law.",
+      document_type: "mutual-nda",
+      suggested_document_type: null,
       updates: {
         purpose: "Exploring a joint AI partnership.",
         governingLaw: "Delaware",

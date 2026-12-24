@@ -1,10 +1,5 @@
-import { parseStandardTerms } from "@/domain/mnda/parser";
-import { loadTemplateByFilename } from "@/lib/templates/loader";
-import { MndaWorkspace } from "@/components/mnda/MndaWorkspace";
+import { DocumentWorkspace } from "@/components/documents/DocumentWorkspace";
 
-export default async function HomePage() {
-  const { content } = await loadTemplateByFilename("Mutual-NDA.md");
-  const standardTerms = parseStandardTerms(content);
-
-  return <MndaWorkspace standardTerms={standardTerms} />;
+export default function HomePage() {
+  return <DocumentWorkspace />;
 }

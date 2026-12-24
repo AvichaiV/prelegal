@@ -1,7 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { AlertCircle, Bot, Loader2, Send, Sparkles, User, X } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Bot,
+  Loader2,
+  Send,
+  Sparkles,
+  User,
+  X,
+} from "lucide-react";
+import { getDocumentDefinition } from "@/domain/documents/registry";
+import type { DocumentTypeId } from "@/domain/documents/types";
 
 export type SendMessageStatus = "sent" | "error" | "aborted";
 
@@ -10,6 +21,7 @@ export interface ChatUiMessage {
   role: "user" | "assistant";
   content: string;
   updatedLabels?: string[];
+  suggestedDocId?: DocumentTypeId;
 }
 
 interface MndaChatProps {
@@ -17,8 +29,10 @@ interface MndaChatProps {
   isSending: boolean;
   chatError: string | null;
   resetKey: number;
+  documentName?: string | null;
   onDismissError: () => void;
   onSendMessage: (content: string) => Promise<SendMessageStatus>;
+  onSelectSuggestedDocument?: (docId: DocumentTypeId) => void;
 }
 
 const MAX_MESSAGE_LENGTH = 4000;
@@ -28,8 +42,10 @@ export function MndaChat({
   isSending,
   chatError,
   resetKey,
+  documentName = "Mutual NDA",
   onDismissError,
   onSendMessage,
+  onSelectSuggestedDocument,
 }: MndaChatProps) {
   const [draft, setDraft] = useState("");
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -64,6 +80,10 @@ export function MndaChat({
     }
   };
 
+  const placeholder = documentName
+    ? `Describe details for your ${documentName} (parties, dates, terms, governing law)...`
+    : "Tell me what agreement you need (e.g. Mutual NDA, SaaS CSA, DPA, Pilot Agreement)...";
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-white">
       <div
@@ -74,6 +94,10 @@ export function MndaChat({
       >
         {messages.map((message) => {
           const isUser = message.role === "user";
+          const suggestedDef = message.suggestedDocId
+            ? getDocumentDefinition(message.suggestedDocId)
+            : null;
+
           return (
             <div
               key={message.id}
@@ -129,6 +153,17 @@ export function MndaChat({
                     ))}
                   </div>
                 )}
+
+                {suggestedDef && onSelectSuggestedDocument && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectSuggestedDocument(suggestedDef.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-brand-blue/40 bg-brand-blue/10 px-3 py-1.5 text-xs font-medium text-brand-navy transition-colors hover:bg-brand-blue/20"
+                  >
+                    <span>Draft {suggestedDef.name}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-brand-blue" aria-hidden="true" />
+                  </button>
+                )}
               </div>
             </div>
           );
@@ -141,7 +176,11 @@ export function MndaChat({
             </div>
             <div className="inline-flex items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-brand-gray">
               <Loader2 className="h-4 w-4 animate-spin text-brand-blue" aria-hidden="true" />
-              <span>Updating your Mutual NDA...</span>
+              <span>
+                {documentName
+                  ? `Updating your ${documentName}...`
+                  : "Thinking..."}
+              </span>
             </div>
           </div>
         )}
@@ -185,7 +224,7 @@ export function MndaChat({
             disabled={isSending}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Describe your NDA (e.g. Acme Corp and Beta LLC, 2-year term, Delaware law)..."
+            placeholder={placeholder}
             className="min-h-[44px] max-h-32 flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-brand-gray focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/25 focus:outline-none disabled:opacity-60"
           />
           <button

@@ -1,5 +1,7 @@
 import type { jsPDF as JsPDFInstance } from "jspdf";
-import { segmentsToPlainText } from "@/domain/mnda/parser";
+import { adaptLegacyMndaStandardTerms } from "@/domain/documents/composer";
+import { legalSegmentsToPlainText } from "@/domain/documents/parser";
+import type { ComposedDocument } from "@/domain/documents/types";
 import type { ComposedMndaDocument } from "@/domain/mnda/types";
 
 const PAGE_WIDTH = 612; // US Letter in pt
@@ -15,6 +17,7 @@ interface TextOptions {
   lineHeight?: number;
   color?: [number, number, number];
   gapAfter?: number;
+  indentX?: number;
 }
 
 interface PdfWriter {
@@ -120,6 +123,7 @@ function createPdfWriter(pdf: JsPDFInstance): PdfWriter {
     const lineHeight = options.lineHeight ?? fontSize * 1.4;
     const [r, g, b] = options.color ?? [24, 24, 27];
     const gapAfter = options.gapAfter ?? 8;
+    const indentX = options.indentX ?? 0;
 
     pdf.setFont("times", fontStyle);
     pdf.setFontSize(fontSize);
@@ -127,12 +131,12 @@ function createPdfWriter(pdf: JsPDFInstance): PdfWriter {
 
     const lines = pdf.splitTextToSize(
       toPdfSafeText(text),
-      CONTENT_WIDTH
+      CONTENT_WIDTH - indentX
     ) as string[];
 
     for (const line of lines) {
       ensureSpace(lineHeight);
-      pdf.text(line, MARGIN_X, y);
+      pdf.text(line, MARGIN_X + indentX, y);
       y += lineHeight;
     }
 
@@ -151,7 +155,7 @@ function createPdfWriter(pdf: JsPDFInstance): PdfWriter {
   };
 }
 
-function renderCoverPage(writer: PdfWriter, doc: ComposedMndaDocument) {
+function renderCoverPage(writer: PdfWriter, doc: ComposedDocument) {
   writer.writeWrappedText(doc.title, {
     fontSize: 18,
     fontStyle: "bold",
@@ -198,13 +202,18 @@ function renderCoverPage(writer: PdfWriter, doc: ComposedMndaDocument) {
   }
 }
 
-function renderSignatureTable(writer: PdfWriter, doc: ComposedMndaDocument) {
+function renderSignatureTable(writer: PdfWriter, doc: ComposedDocument) {
   const { pdf } = writer;
   const col1Width = 114;
   const partyColWidth = (CONTENT_WIDTH - col1Width) / 2;
   const padX = 6;
   const padY = 6;
   const lineH = 12;
+  const headerCells: [string, string, string] = [
+    "",
+    doc.party1Role.toUpperCase(),
+    doc.party2Role.toUpperCase(),
+  ];
 
   const drawTableRow = (
     cells: [string, string, string],
@@ -234,7 +243,7 @@ function renderSignatureTable(writer: PdfWriter, doc: ComposedMndaDocument) {
 
     const brokePage = writer.ensureSpace(rowHeight);
     if (brokePage && !isHeader) {
-      drawTableRow(["", "PARTY 1", "PARTY 2"], true, 22);
+      drawTableRow(headerCells, true, 22);
     }
 
     const rowY = writer.getY();
@@ -273,14 +282,14 @@ function renderSignatureTable(writer: PdfWriter, doc: ComposedMndaDocument) {
     gapAfter: 10,
   });
 
-  drawTableRow(["", "PARTY 1", "PARTY 2"], true, 22);
+  drawTableRow(headerCells, true, 22);
   for (const row of doc.signatureRows) {
     const minHeight = row.label === "Signature" ? 34 : 24;
     drawTableRow([row.label, row.party1, row.party2], false, minHeight);
   }
 }
 
-function renderStandardTerms(writer: PdfWriter, doc: ComposedMndaDocument) {
+function renderStandardTerms(writer: PdfWriter, doc: ComposedDocument) {
   writer.pdf.addPage();
   writer.setY(MARGIN_TOP);
 
@@ -294,18 +303,31 @@ function renderStandardTerms(writer: PdfWriter, doc: ComposedMndaDocument) {
   writer.drawDivider();
 
   for (const clause of doc.standardTerms.clauses) {
-    const bodyText = segmentsToPlainText(clause.segments);
-    const fullParagraph = `${clause.number}. ${clause.heading}. ${bodyText}`;
+    const bodyText = legalSegmentsToPlainText(clause.segments).trim();
+    const indentX = (clause.level - 1) * 14;
+    const isSectionHeader = clause.level === 1 && !bodyText && Boolean(clause.heading);
+    const fullParagraph = clause.heading
+      ? bodyText
+        ? `${clause.marker}. ${clause.heading}. ${bodyText}`
+        : `${clause.marker}. ${clause.heading}`
+      : `${clause.marker}. ${bodyText}`;
+
+    if (isSectionHeader) {
+      writer.ensureSpace(40);
+    }
+
     writer.writeWrappedText(fullParagraph, {
-      fontSize: 10,
-      lineHeight: 14.2,
+      fontSize: isSectionHeader ? 11.5 : 10,
+      fontStyle: isSectionHeader ? "bold" : "normal",
+      lineHeight: isSectionHeader ? 16 : 14.2,
       color: [24, 24, 27],
-      gapAfter: 8,
+      gapAfter: isSectionHeader ? 4 : 7,
+      indentX,
     });
   }
 }
 
-function renderFooters(pdf: JsPDFInstance, doc: ComposedMndaDocument) {
+function renderFooters(pdf: JsPDFInstance, doc: ComposedDocument) {
   const totalPages = pdf.getNumberOfPages();
   const { standardVersion, standardUrl, licenseName, licenseUrl } =
     doc.attribution;
@@ -324,7 +346,7 @@ function renderFooters(pdf: JsPDFInstance, doc: ComposedMndaDocument) {
     const maxAttrWidth = CONTENT_WIDTH - pageLabelWidth - 12;
 
     const attrPrefix = toPdfSafeText(
-      `Common Paper Mutual NDA Version ${standardVersion} — free to use under ${licenseName}.`
+      `Common Paper ${doc.title} Version ${standardVersion} — free to use under ${licenseName}.`
     );
     const truncatedPrefix =
       pdf.getTextWidth(attrPrefix) > maxAttrWidth
@@ -349,7 +371,32 @@ function renderFooters(pdf: JsPDFInstance, doc: ComposedMndaDocument) {
   }
 }
 
-async function buildJsPdfDocument(doc: ComposedMndaDocument) {
+function toComposedDocument(
+  doc: ComposedDocument | ComposedMndaDocument
+): ComposedDocument {
+  if ("documentType" in doc) {
+    return doc;
+  }
+  return {
+    documentType: "mutual-nda",
+    title: doc.title,
+    introHeading: doc.introHeading,
+    introText: doc.introText,
+    coverPageSections: doc.coverPageSections,
+    coverPageLookup: doc.coverPageLookup,
+    party1Role: "Party 1",
+    party2Role: "Party 2",
+    signatureLeadIn: doc.signatureLeadIn,
+    signatureRows: doc.signatureRows,
+    standardTerms: adaptLegacyMndaStandardTerms(doc.standardTerms),
+    attribution: doc.attribution,
+  };
+}
+
+async function buildJsPdfDocument(
+  input: ComposedDocument | ComposedMndaDocument
+) {
+  const doc = toComposedDocument(input);
   const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({
     orientation: "portrait",
@@ -364,6 +411,22 @@ async function buildJsPdfDocument(doc: ComposedMndaDocument) {
   renderFooters(pdf, doc);
 
   return pdf;
+}
+
+export async function generateDocumentPdfBytes(
+  doc: ComposedDocument
+): Promise<Uint8Array> {
+  const pdf = await buildJsPdfDocument(doc);
+  const buffer = pdf.output("arraybuffer");
+  return new Uint8Array(buffer);
+}
+
+export async function downloadDocumentPdf(
+  doc: ComposedDocument,
+  filenameBase: string
+): Promise<void> {
+  const pdf = await buildJsPdfDocument(doc);
+  pdf.save(`${filenameBase}.pdf`);
 }
 
 export async function generateMndaPdfBytes(
