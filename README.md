@@ -13,6 +13,8 @@ A web platform for drafting all 11 [Common Paper](https://commonpaper.com) stand
 
 ## Quick Start (Docker)
 
+Requires **Docker** (with Docker Compose) and a `.env` file in the project root containing `OPENROUTER_API_KEY=<your-key>` for AI Chat.
+
 ```bash
 # macOS
 ./scripts/start-mac.sh
